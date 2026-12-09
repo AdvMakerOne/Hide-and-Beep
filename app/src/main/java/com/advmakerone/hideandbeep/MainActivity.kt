@@ -126,7 +126,8 @@ class MainActivity:ComponentActivity(){
             when(screen){
                 "match"->if(match?.complete==true)endMatch() else confirm="end"
                 "edit"->go("players")
-                "sound","advanced","timing"->go("settings")
+                "advanced"->go("sound")
+                "sound","timing"->go("settings")
                 "historyDetail"->go("history")
                 else->go("home")
             }
@@ -191,8 +192,9 @@ class MainActivity:ComponentActivity(){
                     "timing"->{
                         Header("Clue timing","Done",{go("settings")})
                         Surface(shape=Shape,color=Panel){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                            Stepper("Clue interval",config.interval,5,300,5,"s"){update(config.copy(interval=it))}
-                            Stepper("Time to hide",config.delay,0,300,5,"s"){update(config.copy(delay=it))}
+                            PresetGrid("Clue interval",config.interval,listOf(10,15,20,30,45,60,90,120),"s"){update(config.copy(interval=it))}
+                            HorizontalDivider(color=Color.White.copy(alpha=.08f))
+                            PresetGrid("Time to hide",config.delay,listOf(0,10,15,20,30,45,60,120),"s"){update(config.copy(delay=it))}
                             CompactChoice("Clues",listOf("Stay steady","Get closer together","Get farther apart"),config.cadence.ordinal){update(config.copy(cadence=Cadence.entries[it]))}
                             Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text("Surprise timing",Modifier.weight(1f));Switch(config.jitter,{update(config.copy(jitter=it))})}
                         }}
@@ -204,10 +206,10 @@ class MainActivity:ComponentActivity(){
                             CompactChoice("Sound",Tone.entries.map{toneName(it)},config.tone.ordinal){stopPreview();update(config.copy(tone=Tone.entries[it]))}
                             if(config.tone==Tone.LOCATOR){
                                 Text("Easy to locate",fontSize=14.sp,color=Muted)
-                                Slider(config.difficulty.toFloat(),{stopPreview();update(config.copy(difficulty=it.roundToInt()))},valueRange=0f..100f)
+                                Slider(config.difficulty.toFloat(),{stopPreview();update(config.copy(difficulty=it.roundToInt()))},valueRange=0f..100f,steps=3)
                                 Text("Hard to locate",fontSize=14.sp,color=Muted,modifier=Modifier.align(Alignment.End))
                             }
-                            Stepper("Clue volume",config.volume,0,100,5,"%"){stopPreview();update(config.copy(volume=it))}
+                            PresetGrid("Clue volume",config.volume,listOf(0,25,50,60,70,80,90,100),"%"){stopPreview();update(config.copy(volume=it))}
                             Text("Clue volume also depends on your phone’s media volume.",fontSize=12.sp,color=Muted)
                         }}
                         if(previewError)Text("Sound could not play. Check audio output.",color=Gold)
@@ -219,10 +221,10 @@ class MainActivity:ComponentActivity(){
                     "advanced"->{
                         Header("Sound Lab","Done",{go("sound")})
                         Surface(shape=Shape,color=Panel){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                            if(config.tone==Tone.SINE||config.tone==Tone.PULSE)Stepper("Pitch",config.hz,200,8000,100,"Hz"){stopPreview();update(config.copy(hz=it))}
-                            Stepper("Pulses",config.count,1,10,1,""){stopPreview();update(config.copy(count=it))}
-                            Stepper("Length",config.duration,100,3000,50,"ms"){stopPreview();update(config.copy(duration=it))}
-                            Stepper("Gap",config.gap,100,2000,50,"ms"){stopPreview();update(config.copy(gap=it))}
+                            if(config.tone==Tone.SINE||config.tone==Tone.PULSE)PresetChoice("Pitch",config.hz,listOf(500,700,1000,1500,1700,2000,2500,3000,4000,6000)," Hz"){stopPreview();update(config.copy(hz=it))}
+                            PresetChoice("Pulses",config.count,listOf(1,2,3,4,5),""){stopPreview();update(config.copy(count=it))}
+                            PresetChoice("Length",config.duration,listOf(100,200,300,350,500,750,1000,1500,2000)," ms"){stopPreview();update(config.copy(duration=it))}
+                            PresetChoice("Gap",config.gap,listOf(100,150,200,250,300,500,750,1000)," ms"){stopPreview();update(config.copy(gap=it))}
                             Text("Clue length: ${config.burstMs()/1000.0}s",fontSize=13.sp,color=Muted)
                         }}
                         if(config.burstMs()>=config.interval*1000)Text("Long clues extend the interval.",color=Gold,fontSize=13.sp)
@@ -370,12 +372,30 @@ class MainActivity:ComponentActivity(){
         }
     }
 }
-@Composable private fun Stepper(label:String,value:Int,min:Int,max:Int,step:Int,unit:String,onChange:(Int)->Unit){
-    Row(Modifier.fillMaxWidth().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically){
-        Text(label,Modifier.weight(1f),fontSize=14.sp)
-        OutlinedButton(onClick={onChange((value-step).coerceAtLeast(min))},enabled=value>min,contentPadding=PaddingValues(0.dp),modifier=Modifier.size(44.dp)){Text("−",fontSize=20.sp)}
-        Text("$value$unit",modifier=Modifier.width(76.dp),textAlign=TextAlign.Center,color=Mint,fontWeight=FontWeight.Bold,fontSize=13.sp)
-        OutlinedButton(onClick={onChange((value+step).coerceAtMost(max))},enabled=value<max,contentPadding=PaddingValues(0.dp),modifier=Modifier.size(44.dp)){Text("+",fontSize=20.sp)}
+@Composable private fun PresetChoice(label:String,value:Int,options:List<Int>,unit:String,onChange:(Int)->Unit){
+    val values=(options+value).distinct().sorted()
+    CompactChoice(label,values.map{"$it$unit"},values.indexOf(value)){onChange(values[it])}
+}
+@Composable private fun PresetGrid(label:String,value:Int,options:List<Int>,unit:String,onChange:(Int)->Unit){
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(2.dp)){
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Text(label,Modifier.weight(1f),fontSize=14.sp,fontWeight=FontWeight.Medium)
+            Text(if(value==0&&unit=="s")"Off" else "$value$unit",color=Mint,fontWeight=FontWeight.Bold,fontSize=14.sp)
+        }
+        options.chunked(4).forEach{group->
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                group.forEach{n->
+                    val selected=n==value
+                    val tile=Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(12.dp))
+                        .background(if(selected)Mint else Ink).clickable(role=Role.Button){onChange(n)}
+                    Box(tile,contentAlignment=Alignment.Center){
+                        Text(if(n==0&&unit=="s")"Off" else "$n$unit",fontWeight=FontWeight.Bold,fontSize=13.sp,
+                            color=if(selected)Color(0xFF102B22) else Color.White,maxLines=1)
+                    }
+                }
+                repeat(4-group.size){Spacer(Modifier.weight(1f))}
+            }
+        }
     }
 }
 @Composable private fun RadarMark(modifier:Modifier){
