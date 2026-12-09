@@ -11,3 +11,5 @@ Clue interval is bounded to 10–120 seconds, with one-tap common durations. Ada
 Default OLED stealth hunt: pure black, dimmed faces and text, large invisible tap targets, transient system bars. Normal brightness is optional. Brightness is restored outside active hunts.
 
 Playtest feedback update: high-contrast normal text, 10% default adjustable stealth brightness (5–30%) with preview, natural-color dimmed faces, “I'm Done Hiding!” and Start countdown wording, automatic/manual/dedicated hider modes, temporary participation selection. Saved player photos and existing match/history data are retained. Manual mode uses the chosen game length and permits choosing any participating player each round.
+
+0.3.2: explicit turns per player (rotation) or rounds (manual/dedicated), remembered independently. Finish game saves partial matches; competitive results use earliest equal completed hiding counts, dedicated hider counts all completed finds, skipped rounds excluded from scoring opportunities. Casual unbalanced games retain finds without competitive winner. Full final standings and podium; tied players share placement. Discard is explicit. All round records retained.

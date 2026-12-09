@@ -86,6 +86,7 @@ class MainActivity:ComponentActivity(){
         var match by remember{mutableStateOf(store.active())}
         var config by remember{mutableStateOf(prefs.load())}
         var turns by remember{mutableIntStateOf(store.turns())}
+        var rounds by remember{mutableIntStateOf(store.rounds())}
         var fixed by remember{mutableStateOf(store.fixed()?.takeIf{id->players.any{it.id==id}})}
         var manual by remember{mutableStateOf(store.manual())}
         var excluded by remember{mutableStateOf(store.excluded())}
@@ -111,11 +112,17 @@ class MainActivity:ComponentActivity(){
         fun startMatch(){
             if(participants.size<2)return
             stopPreview()
-            val m=Match(players=participants.toList(),turns=turns,fixedHider=fixed,first=0,manual=manual)
+            val m=Match(players=participants.toList(),turns=turns,fixedHider=fixed,first=0,manual=manual,roundLimit=if(manual||fixed!=null)rounds else null)
             store.save(m);match=m;screen="match";notice=null
             if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         fun endMatch(){if(state.running)GameService.action(this,GameService.STOP,state.roundToken);store.clearActive();match=null;screen="home";menu=false;confirm=null}
+        fun finishMatch(){
+            val current=store.active()?:match?:return
+            val final=current.finish()
+            store.save(final);match=final;screen="match";menu=false;confirm=null
+            if(state.running)GameService.action(this,GameService.STOP,state.roundToken)
+        }
         fun act(a:String,finder:String?=null){match?.let{GameService.action(this,a,it.token,finder)}}
         DisposableEffect(Unit){onDispose{stopPreview()}}
         LaunchedEffect(preview){if(preview!=null){delay(config.burstMs()+200L);stopPreview()}}
@@ -177,15 +184,14 @@ class MainActivity:ComponentActivity(){
                         if(players.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth().clip(Shape).background(Panel),contentAlignment=Alignment.Center){Text("Add at least two players",color=Muted)}
                         else PlayerGrid(participants,Modifier.weight(1.5f),compact=true,onTap={p->editing=p.id;go("edit")})
                         Surface(shape=Shape,color=Panel){Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)){
-                            CompactChoice("Game length",listOf("Quick","Standard","Extended","Marathon"),listOf(1,2,3,5).indexOf(turns).coerceAtLeast(0)){
-                                turns=listOf(1,2,3,5)[it];store.saveSetup(turns,fixed,manual)
-                            }
-                            val rounds=if(fixed==null)participants.size*turns else (participants.size-1).coerceAtLeast(0)*turns
-                            val detail=when{manual->"choose each round";fixed!=null->"one hider";turns==1->"1 hiding turn each";else->"$turns hiding turns each"}
-                            Text(if(participants.size>=2)"$rounds rounds • $detail" else "Select at least two players",fontSize=12.sp,color=Muted)
                             CompactChoice("Hider",hiderModes,if(manual)1 else if(fixed!=null)2 else 0){mode->
                                 if(mode==2){go("fixedHider")}else{manual=mode==1;fixed=null;store.saveSetup(turns,fixed,manual)}
                             }
+                            val rotating=!manual&&fixed==null
+                            NumberChoice(if(rotating)"Turns per player" else "Rounds",if(rotating)turns else rounds,if(rotating)20 else 100){n->
+                                if(rotating){turns=n;store.saveSetup(turns,fixed,manual)}else{rounds=n;store.saveRounds(rounds)}
+                            }
+                            Text(if(participants.size>=2)"${if(rotating)participants.size*turns else rounds} total rounds" else "Select at least two players",fontSize=12.sp,color=Muted)
                             if(fixed!=null)SettingLink("Hiding every round",players.firstOrNull{it.id==fixed}?.name.orEmpty()){go("fixedHider")}
                         }}
                         Primary("Start game",enabled=participants.size>=2,onClick={startMatch()})
@@ -292,15 +298,7 @@ class MainActivity:ComponentActivity(){
                         if(m==null){Header("Hide & Beep","Home",{go("home")});Spacer(Modifier.weight(1f))}
                         else if(m.complete){
                             Header("Game complete!","Home",{endMatch()})
-                            val rank=m.standings();val top=rank.first()
-                            val winners=rank.filter{it.finds==top.finds&&it.best==top.best}
-                            Column(Modifier.fillMaxWidth().weight(0.9f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                                Text("🏆",fontSize=38.sp)
-                                if(top.finds==0)Text("Good game!",fontSize=26.sp,fontWeight=FontWeight.Bold)
-                                else if(winners.size>1)Text("It's a tie!",fontSize=26.sp,fontWeight=FontWeight.Bold)
-                                else {Avatar(top.player,64.dp);Text("${top.player.name} wins!",fontSize=26.sp,fontWeight=FontWeight.ExtraBold,color=Gold,maxLines=1,overflow=TextOverflow.Ellipsis)}
-                            }
-                            Leaderboard(rank,Modifier.weight(2f))
+                            FinalResults(m,Modifier.weight(1f))
                             Primary("Play again"){store.clearActive();match=null;screen="home"}
                         }else if(m.awaitingNext){
                             val last=m.results.last();val winner=m.players.firstOrNull{it.id==last.finder}
@@ -312,9 +310,9 @@ class MainActivity:ComponentActivity(){
                             }
                             Leaderboard(m.standings(),Modifier.weight(1.5f))
                             Primary("Next round"){val next=m.next();store.save(next);match=next;notice=null}
-                            TextButton(onClick={confirm="end"},modifier=Modifier.fillMaxWidth()){Text("End game")}
+                            TextButton(onClick={confirm="end"},modifier=Modifier.fillMaxWidth()){Text("Finish game")}
                         }else if(m.needsHider){
-                            Header("Round ${m.number} of ${m.total}","End",{confirm="end"})
+                            Header("Round ${m.number} of ${m.total}","Finish",{confirm="end"})
                             RoundProgress(m.results.size,m.total)
                             Text("Who's hiding?",color=Color.White,fontSize=28.sp,fontWeight=FontWeight.ExtraBold,modifier=Modifier.align(Alignment.CenterHorizontally))
                             Text("Tap the hider's face.",color=Muted,modifier=Modifier.align(Alignment.CenterHorizontally))
@@ -328,7 +326,7 @@ class MainActivity:ComponentActivity(){
                                         DropdownMenuItem(text={Text(if(state.paused)"Resume" else "Pause",color=if(dim)StealthText else Color.White)},onClick={menu=false;act(GameService.PAUSE)})
                                         DropdownMenuItem(text={Text("Play clue now",color=if(dim)StealthText else Color.White)},enabled=!state.hiding&&!state.paused,onClick={menu=false;act(GameService.NOW)})
                                         DropdownMenuItem(text={Text("Restart round",color=if(dim)StealthText else Color.White)},onClick={menu=false;confirm="restart"})
-                                        DropdownMenuItem(text={Text("End game",color=if(dim)StealthText else Color.White)},onClick={menu=false;confirm="end"})
+                                        DropdownMenuItem(text={Text("Finish game",color=if(dim)StealthText else Color.White)},onClick={menu=false;confirm="end"})
                                     }
                                 }
                             }
@@ -354,7 +352,7 @@ class MainActivity:ComponentActivity(){
                                 }else if(!dim)Text("Hiding: ${m.hider.name}",fontSize=12.sp,color=Muted,modifier=Modifier.align(Alignment.CenterHorizontally))
                             }
                         }else{
-                            Header("Round ${m.number} of ${m.total}","End",{confirm="end"})
+                            Header("Round ${m.number} of ${m.total}","Finish",{confirm="end"})
                             RoundProgress(m.results.size,m.total)
                             Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                                 Avatar(m.hider,104.dp)
@@ -377,9 +375,9 @@ class MainActivity:ComponentActivity(){
                         if(history.isEmpty())Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){Text("Your completed games will appear here.",color=Muted,textAlign=TextAlign.Center)}
                         else{
                             history.drop(page*5).take(5).forEach{m->
-                                val first=m.standings().first()
+                                val first=m.standings(final=true).first()
                                 Surface(shape=Shape,color=Panel,modifier=Modifier.fillMaxWidth().weight(1f).clickable(role=Role.Button){selectedHistory=m;go("historyDetail")}){
-                                    Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Avatar(first.player,42.dp);Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(if(first.finds==0)"Game complete" else "${first.player.name} • ${first.finds} finds",fontWeight=FontWeight.Bold);Text("${m.total} rounds · ${m.players.size} players",color=Muted,fontSize=12.sp)};Text("›",color=Mint)}
+                                    Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Avatar(first.player,42.dp);Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(if(!m.competitive)"Casual game" else if(first.finds==0)"Game complete" else "${first.player.name} • ${first.finds} finds",fontWeight=FontWeight.Bold);Text("${m.played.size} played · ${m.players.size} players",color=Muted,fontSize=12.sp)};Text("›",color=Mint)}
                                 }
                             }
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){TextButton(onClick={page--},enabled=page>0){Text("Previous")};TextButton(onClick={page++},enabled=(page+1)*5<history.size){Text("Next")}}
@@ -388,7 +386,7 @@ class MainActivity:ComponentActivity(){
                     "historyDetail"->{
                         Header("Game results","Back",{go("history")})
                         val m=selectedHistory
-                        if(m!=null){Text("${m.total} rounds",color=Muted);Leaderboard(m.standings(),Modifier.weight(1f))}
+                        if(m!=null){FinalResults(m,Modifier.weight(1f))}
                         else Primary("Back to history"){go("history")}
                     }
                 }
@@ -396,8 +394,8 @@ class MainActivity:ComponentActivity(){
         }
         val request=confirm
         if(request!=null){
-            val title=when(request){"remove"->"Remove player?";"skip"->"Skip this round?";"restart"->"Restart round?";"reset"->"Restore settings?";else->"End this game?"}
-            AlertDialog(onDismissRequest={confirm=null},containerColor=if(dim)Color(0xFF101010) else Panel,titleContentColor=if(dim)StealthText else Color.White,textContentColor=if(dim)StealthSecondary else Muted,title={Text(title)},text={Text(when(request){"remove"->"Past games will keep this player's results.";"skip"->"No one gets a point.";"restart"->"This hunt will start over.";"reset"->"Sound and timing return to defaults.";else->"Unfinished game results will not be saved to history."})},
+            val title=when(request){"remove"->"Remove player?";"skip"->"Skip this round?";"restart"->"Restart round?";"reset"->"Restore settings?";"discard"->"Discard game?";else->"Finish this game?"}
+            AlertDialog(onDismissRequest={confirm=null},containerColor=if(dim)Color(0xFF101010) else Panel,titleContentColor=if(dim)StealthText else Color.White,textContentColor=if(dim)StealthSecondary else Muted,title={Text(title)},text={Text(when(request){"remove"->"Past games will keep this player's results.";"skip"->"No one gets a point.";"restart"->"This hunt will start over.";"reset"->"Sound and timing return to defaults.";"discard"->"This removes the current game without saving it.";else->"Completed rounds will be saved. An unfinished hunt will not count."})},
                 confirmButton={TextButton(colors=ButtonDefaults.textButtonColors(contentColor=if(dim)StealthText else Mint),onClick={
                     confirm=null
                     when(request){
@@ -405,9 +403,10 @@ class MainActivity:ComponentActivity(){
                         "reset"->{update(Config());go("settings")}
                         "restart"->act(GameService.STOP)
                         "skip"->{val m=match;if(m!=null&&!state.running){match=store.record(m.token,null,0)}}
-                        else->endMatch()
+                        "discard"->endMatch()
+                        else->finishMatch()
                     }
-                }){Text("Confirm")}},dismissButton={TextButton(onClick={confirm=null},colors=ButtonDefaults.textButtonColors(contentColor=if(dim)StealthText else Mint)){Text("Cancel")}})
+                }){Text(if(request=="end")"Finish game" else "Confirm")}},dismissButton={Row{if(request=="end")TextButton(onClick={confirm="discard"},colors=ButtonDefaults.textButtonColors(contentColor=if(dim)StealthSecondary else Muted)){Text("Discard")};TextButton(onClick={confirm=null},colors=ButtonDefaults.textButtonColors(contentColor=if(dim)StealthText else Mint)){Text("Cancel")}}})
         }
     }
 }
@@ -509,7 +508,41 @@ class MainActivity:ComponentActivity(){
 @Composable private fun RoundProgress(done:Int,total:Int){
     LinearProgressIndicator(progress={done.toFloat()/total.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),color=Mint,trackColor=Panel)
 }
-@Composable private fun Leaderboard(rank:List<Standing>,modifier:Modifier){
+@Composable private fun NumberChoice(label:String,value:Int,max:Int,onChange:(Int)->Unit){
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(label,Modifier.weight(1f),fontSize=14.sp)
+        OutlinedButton(onClick={onChange(value-1)},enabled=value>1,modifier=Modifier.size(44.dp),contentPadding=PaddingValues(0.dp)){Text("−",fontSize=20.sp)}
+        Text(value.toString(),color=Mint,fontSize=20.sp,fontWeight=FontWeight.Bold,modifier=Modifier.width(42.dp),textAlign=TextAlign.Center)
+        OutlinedButton(onClick={onChange(value+1)},enabled=value<max,modifier=Modifier.size(44.dp),contentPadding=PaddingValues(0.dp)){Text("+",fontSize=20.sp)}
+    }
+}
+@Composable private fun FinalResults(m:Match,modifier:Modifier){
+    val rank=m.standings(final=true)
+    val top=rank.first()
+    val tied=rank.count{it.finds==top.finds&&it.best==top.best}>1
+    Column(modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        Text(when{!m.competitive->"Good game!";tied->"It's a tie!";else->"${top.player.name} wins!"},color=Gold,fontSize=26.sp,fontWeight=FontWeight.ExtraBold,modifier=Modifier.align(Alignment.CenterHorizontally),maxLines=1,overflow=TextOverflow.Ellipsis)
+        Text("${m.played.size} rounds played"+if(m.competitive&&m.scored.size<m.played.size)" • ${m.scored.size} scored" else "",color=Muted,fontSize=13.sp,modifier=Modifier.align(Alignment.CenterHorizontally))
+        if(!m.competitive)Text("Casual results · no balanced hiding rotation",color=Muted,fontSize=12.sp,modifier=Modifier.align(Alignment.CenterHorizontally))
+        if(m.competitive){
+            Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.Bottom){
+                val order=if(rank.size>=3)listOf(1,0,2) else rank.indices.toList()
+                order.forEach{i->
+                    val x=rank[i];val place=m.place(rank,i);val color=when(place){1->Gold;2->Color(0xFFB5C4D9);else->Color(0xFFCC9874)}
+                    Column(Modifier.weight(1f).fillMaxHeight(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Bottom){
+                        Avatar(x.player,if(place==1)54.dp else 42.dp)
+                        Text(x.player.name,color=Color.White,fontWeight=FontWeight.Bold,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Text("${x.finds} pts",color=color,fontSize=12.sp)
+                        Box(Modifier.fillMaxWidth().height(if(place==1)40.dp else if(place==2)30.dp else 22.dp).clip(RoundedCornerShape(8.dp)).background(color.copy(alpha=.18f)),contentAlignment=Alignment.Center){Text("#$place",color=color,fontWeight=FontWeight.Bold)}
+                    }
+                }
+            }
+        }
+        Text(if(m.competitive)"Final standings" else "Finds by player",fontWeight=FontWeight.Bold,color=Color.White,fontSize=15.sp)
+        Leaderboard(rank,Modifier.weight(if(m.competitive)2f else 1f),showPlaces=m.competitive)
+    }
+}
+@Composable private fun Leaderboard(rank:List<Standing>,modifier:Modifier,showPlaces:Boolean=true){
     BoxWithConstraints(modifier.fillMaxWidth()){
         val columns=if(rank.size>6)2 else 1
         val rows=((rank.size+columns-1)/columns).coerceAtLeast(1)
@@ -518,7 +551,7 @@ class MainActivity:ComponentActivity(){
             rank.chunked(columns).forEachIndexed{row,group->Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(4.dp)){
                 group.forEachIndexed{col,x->
                     Row(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Panel).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                        Text((row*columns+col+1).toString(),color=Muted,fontSize=12.sp);Avatar(x.player,avatar)
+                        if(showPlaces)Text((rank.indexOfFirst{it.finds==x.finds&&it.best==x.best}+1).toString(),color=Muted,fontSize=12.sp);Avatar(x.player,avatar)
                         Column(Modifier.weight(1f)){Text(x.player.name,color=Color.White,fontSize=13.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis);x.best?.let{if(avatar>=28.dp)Text(clock(it),fontSize=10.sp,color=Muted,maxLines=1)}}
                         Text("${x.finds}",color=Mint,fontSize=17.sp,fontWeight=FontWeight.Bold)
                     }
