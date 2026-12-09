@@ -39,7 +39,7 @@ object Synthesis {
             val phase=2*PI*c.hz*t
             val wave=when(c.tone){
                 Tone.SINE->sin(phase)
-                Tone.CHIRP->sin(phase*(0.75+0.5*i.toDouble()/n))
+                Tone.CHIRP->sin(phase*(0.75+0.25*i.toDouble()/n))
                 Tone.PULSE->sin(phase)*(0.55+0.45*sin(2*PI*12*t))
                 Tone.NOISE->Random.nextDouble(-1.0,1.0)
             }
@@ -55,7 +55,7 @@ object ClueTiming {
         val progress=(elapsedMs.coerceAtLeast(0)/240000.0).coerceIn(0.0,1.0)
         val factor=when(c.cadence){Cadence.CONSTANT->1.0;Cadence.INCREASING->1.0-0.67*progress;Cadence.DECREASING->1.0+progress}
         val jitter=if(c.jitter) 0.85+0.30*random.coerceIn(0.0,1.0) else 1.0
-        return max(c.burstMs()+100L,(c.interval*1000L*factor*jitter).toLong().coerceIn(5000,300000))
+        return max(c.burstMs()+100L,(c.interval*1000L*factor*jitter).roundToLong().coerceIn(5000,300000))
     }
 }
 data class RoundResult(val player:String,val millis:Long)
@@ -67,4 +67,10 @@ class Scores(context:Context){
     }
     fun add(r:RoundResult){val a=org.json.JSONArray();(load()+r).forEach{a.put(org.json.JSONObject().put("player",it.player).put("millis",it.millis))};prefs.edit().putString("rounds",a.toString()).apply()}
     fun clear(){prefs.edit().remove("rounds").apply()}
+}
+
+class Roster(context:Context){
+    private val p=context.getSharedPreferences("players",Context.MODE_PRIVATE)
+    fun load():List<String> = runCatching{val a=org.json.JSONArray(p.getString("names","[]"));(0 until a.length()).map{a.getString(it)}}.getOrDefault(emptyList())
+    fun save(names:List<String>){p.edit().putString("names",org.json.JSONArray(names).toString()).apply()}
 }

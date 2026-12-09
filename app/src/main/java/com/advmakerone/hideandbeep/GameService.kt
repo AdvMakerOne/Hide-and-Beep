@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.random.Random
 import kotlin.math.max
 
-data class GameState(val running:Boolean=false,val paused:Boolean=false,val next:Long=0,val clues:Int=0,val hiding:Boolean=false,val remaining:Long=0,val started:Long=0,val pausedAt:Long=0,val result:Long?=null,val player:String="Player")
+data class GameState(val running:Boolean=false,val paused:Boolean=false,val next:Long=0,val clues:Int=0,val hiding:Boolean=false,val remaining:Long=0,val started:Long=0,val pausedAt:Long=0,val result:Long?=null,val player:String="Player",val error:String?=null)
 class GameService:Service(){
     companion object {
         val state=MutableStateFlow(GameState())
@@ -20,6 +20,7 @@ class GameService:Service(){
     private var player:AudioTrack?=null
     private lateinit var config:Config
     private val tick=Runnable{ clue() }
+    private val release=Runnable{ releaseAudio() }
     override fun onBind(i:Intent?)=null
     override fun onStartCommand(i:Intent?,flags:Int,startId:Int):Int {
         when(i?.action){
@@ -48,15 +49,16 @@ class GameService:Service(){
     private fun clue(){
         if(!state.value.running||state.value.paused)return
         releaseAudio()
-        player=runCatching{playTone(config)}.getOrNull()
+        player=try{playTone(config)}catch(e:Exception){stopGame(error="Unable to play clue. Check audio output and try again.");return}
+        handler.postDelayed(release,config.burstMs()+100L)
         val s=state.value
         val now=SystemClock.elapsedRealtime()
         state.value=s.copy(clues=s.clues+1,hiding=false,started=if(s.hiding)now else s.started)
         val period=ClueTiming.nextMs(config,now-state.value.started,Random.nextDouble())
         schedule(period)
     }
-    private fun releaseAudio(){player?.let{runCatching{it.stop()};it.release()};player=null}
-    private fun stopGame(result:Long?=null){cleanup();state.value=GameState(result=result);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
+    private fun releaseAudio(){handler.removeCallbacks(release);player?.let{runCatching{it.stop()};it.release()};player=null}
+    private fun stopGame(result:Long?=null,error:String?=null){cleanup();state.value=GameState(result=result,error=error);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
     private fun cleanup(){handler.removeCallbacks(tick);releaseAudio();lock?.let{if(it.isHeld)it.release()};lock=null}
     override fun onDestroy(){cleanup();if(state.value.running)state.value=GameState();super.onDestroy()}
     private fun notification():Notification{
@@ -66,7 +68,7 @@ class GameService:Service(){
         val stop=PendingIntent.getService(this,1,Intent(this,GameService::class.java).setAction(STOP),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(this,"game").setSmallIcon(R.drawable.ic_app).setContentTitle("Hide & Beep")
             .setContentText("Game in progress").setContentIntent(open).setOngoing(true).setSilent(true)
-            .addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
+            .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"Stop",stop).build()).build()
     }
 }
 fun playTone(c:Config):AudioTrack{

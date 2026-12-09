@@ -38,7 +38,11 @@ class MainActivity:ComponentActivity(){
             MaterialTheme(colorScheme=darkColorScheme(primary=Mint,background=Bg,surface=Panel,onPrimary=Color(0xFF10241E))){
                 var c by remember{mutableStateOf(prefs.load())}
                 val s by GameService.state.collectAsState()
-                var player by remember{mutableStateOf("Player")}
+                var roster by remember{mutableStateOf(Roster(this).load())}
+                var player by remember{mutableStateOf(roster.firstOrNull() ?: "Player")}
+                var rosterOpen by remember{mutableStateOf(false)}
+                var newName by remember{mutableStateOf("")}
+                var previewError by remember{mutableStateOf(false)}
                 var scores by remember{mutableStateOf(Scores(this).load())}
                 var board by remember{mutableStateOf(false)}
                 var confirmClear by remember{mutableStateOf(false)}
@@ -48,7 +52,7 @@ class MainActivity:ComponentActivity(){
                 var preview by remember{mutableStateOf<AudioTrack?>(null)}
                 fun update(v:Config){c=v.checked();prefs.save(c)}
                 fun stopPreview(){preview?.let{runCatching{it.stop()};it.release()};preview=null}
-                fun previewTone(){stopPreview();preview=runCatching{playTone(c)}.getOrNull()}
+                fun previewTone(){stopPreview();preview=runCatching{playTone(c)}.getOrNull();previewError=preview==null}
                 DisposableEffect(Unit){onDispose{stopPreview()}}
                 LaunchedEffect(preview){if(preview!=null){delay(c.burstMs().toLong()+150);stopPreview()}}
                 LaunchedEffect(s.running){if(!s.running){dark=false;scores=Scores(this@MainActivity).load()} else{stopPreview();dark=c.screen==ScreenMode.DARK}}
@@ -62,8 +66,8 @@ class MainActivity:ComponentActivity(){
                 Surface(Modifier.fillMaxSize(),color=if(dark)Color.Black else Bg){
                     if(dark){Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                         val elapsed=if(s.paused)s.pausedAt-s.started else now-s.started
-                        Text(if(s.hiding)"GET READY" else s.player,color=Color(0xFF829E94),fontSize=20.sp)
-                        Text(if(s.hiding)formatTime((s.next-now).coerceAtLeast(0)) else formatTime(elapsed.coerceAtLeast(0)),color=Color(0xFF829E94),fontSize=44.sp)
+                        Text(if(s.paused)"PAUSED" else if(s.hiding)"GET READY" else s.player,color=Color(0xFF829E94),fontSize=20.sp)
+                        Text(if(s.hiding)formatTime((if(s.paused)s.remaining else s.next-now).coerceAtLeast(0)) else formatTime(elapsed.coerceAtLeast(0)),color=Color(0xFF829E94),fontSize=44.sp)
                         Spacer(Modifier.height(32.dp))
                         OutlinedButton(onClick={GameService.action(this@MainActivity,GameService.FOUND)},enabled=!s.hiding&&!s.paused,modifier=Modifier.size(180.dp),shape=RoundedCornerShape(90.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=Color(0xFF83B5A4))){Text("FOUND IT!",fontSize=22.sp)}
                         TextButton(onClick={dark=false}){Text("Game controls",color=Color(0xFF657C74))}
@@ -79,7 +83,8 @@ class MainActivity:ComponentActivity(){
                             TextButton(onClick={confirmClear=true}){Text("Clear scores")}
                             if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},title={Text("Clear scores?")},text={Text("This removes all saved hunt times.")},confirmButton={TextButton(onClick={Scores(this@MainActivity).clear();scores=emptyList();confirmClear=false}){Text("Clear")}},dismissButton={TextButton(onClick={confirmClear=false}){Text("Cancel")}})
                         }else if(lab){
-                            Text("Find your signature clue",color=Mint)
+                            Text("Tune your clues",color=Mint)
+                            if(previewError)Text("Unable to preview sound. Check audio output.",color=Color(0xFFFFBA85))
                             Card(colors=CardDefaults.cardColors(containerColor=Panel)){Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                                 Choice("Sound",Tone.entries.map{it.name.lowercase().replaceFirstChar(Char::uppercase)},c.tone.ordinal){update(c.copy(tone=Tone.entries[it]))}
                                 Range("Pitch",c.hz,200,8000,100,"Hz"){update(c.copy(hz=it))}
@@ -97,7 +102,7 @@ class MainActivity:ComponentActivity(){
                             val secs=(remain+999)/1000
                             val maxTime=if(s.hiding)c.delay else c.interval
                             Box(Modifier.fillMaxWidth().height(228.dp),contentAlignment=Alignment.Center){
-                                CircularProgressIndicator(progress={if(!s.running)1f else (remain/(maxTime.coerceAtLeast(1)*1000f)).coerceIn(0f,1f)},modifier=Modifier.size(215.dp),color=Mint,trackColor=Panel,strokeWidth=5.dp)
+                                CircularProgressIndicator(progress={if(!s.running||!s.hiding)1f else (remain/(maxTime.coerceAtLeast(1)*1000f)).coerceIn(0f,1f)},modifier=Modifier.size(215.dp),color=Mint,trackColor=Panel,strokeWidth=5.dp)
                                 Column(horizontalAlignment=Alignment.CenterHorizontally){
                                     Text(if(s.hiding)"HIDING TIME" else if(s.running)"SEARCH TIME" else "CLUE INTERVAL",color=Color(0xFF9AA8B5),fontSize=12.sp,letterSpacing=2.sp)
                                     Text(if(s.running&&!s.hiding)formatTime((if(s.paused)s.pausedAt-s.started else now-s.started).coerceAtLeast(0)) else "%02d:%02d".format(secs/60,secs%60),fontSize=48.sp,fontWeight=FontWeight.Light)
@@ -106,20 +111,34 @@ class MainActivity:ComponentActivity(){
                             }
                             if(!s.running){
                                 s.result?.let{Text("Found in ${formatTime(it)}",color=Mint,fontSize=24.sp,fontWeight=FontWeight.Bold)}
-                                OutlinedTextField(value=player,onValueChange={player=it.take(40)},label={Text("Player or team")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                                s.error?.let{Text(it,color=Color(0xFFFFBA85))}
+                                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                    OutlinedTextField(value=player,onValueChange={player=it.take(40)},label={Text("Player or team")},singleLine=true,modifier=Modifier.weight(1f))
+                                    TextButton(onClick={rosterOpen=true}){Text("Players")}
+                                }
+                                if(rosterOpen)AlertDialog(onDismissRequest={rosterOpen=false},title={Text("Players & teams")},text={
+                                    Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){
+                                        roster.forEach{name->Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={player=name;rosterOpen=false},modifier=Modifier.weight(1f)){Text(name)};TextButton(onClick={roster=roster-name;Roster(this@MainActivity).save(roster)}){Text("Remove")}}}
+                                        OutlinedTextField(value=newName,onValueChange={newName=it.take(40)},label={Text("New name")},singleLine=true)
+                                        TextButton(onClick={val name=newName.trim();if(name.isNotEmpty()&&name !in roster){roster=roster+name;Roster(this@MainActivity).save(roster);player=name;newName=""}}){Text("Add")}
+                                    }
+                                },confirmButton={TextButton(onClick={rosterOpen=false}){Text("Done")}})
                                 TextButton(onClick={scores=Scores(this@MainActivity).load();board=true}){Text("Scoreboard")}
                                 Card(colors=CardDefaults.cardColors(containerColor=Panel)){Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                                     Range("Time between clues",c.interval,5,300,5,"sec"){update(c.copy(interval=it))}
                                     Range("Hiding delay",c.delay,0,300,5,"sec"){update(c.copy(delay=it))}
                                     Choice("Screen",listOf("Allow sleep","Keep awake","Dark"),c.screen.ordinal){update(c.copy(screen=ScreenMode.entries[it]))}
                                 }}
+                                if(previewError)Text("Unable to preview sound. Check audio output.",color=Color(0xFFFFBA85))
                                 if(c.volume==0)Text("Sound volume is zero.",color=Color(0xFFFFBA85))
                                 if(c.burstMs()>=c.interval*1000)Text("Long sound pattern extends the clue interval.",color=Color(0xFFFFBA85))
                                 OutlinedButton(onClick={if(preview==null)previewTone() else stopPreview()},modifier=Modifier.fillMaxWidth()){Text(if(preview==null)"Test sound" else "Stop preview")}
                                 Button(onClick={
                                     stopPreview()
                                     if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)
-                                    GameService.action(this@MainActivity,GameService.START,player)
+                                    val name=player.trim().ifBlank{"Player"}
+                                    if(name !in roster){roster=roster+name;Roster(this@MainActivity).save(roster)}
+                                    GameService.action(this@MainActivity,GameService.START,name)
                                 },enabled=c.volume>0,modifier=Modifier.fillMaxWidth().height(60.dp),shape=RoundedCornerShape(20.dp)){Text("Start game",fontSize=18.sp)}
                             }else{
                                 Button(onClick={GameService.action(this@MainActivity,GameService.FOUND)},enabled=!s.hiding&&!s.paused,modifier=Modifier.fillMaxWidth().height(72.dp)){Text("FOUND IT!",fontSize=22.sp)}

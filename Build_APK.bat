@@ -8,7 +8,7 @@ set "GVER=9.6.0"
 set "GCACHE=%LOCALAPPDATA%\HideAndBeep\gradle"
 set "GRADLE=%GCACHE%\gradle-%GVER%\bin\gradle.bat"
 if not exist "%GRADLE%" (
- powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $d=$env:GCACHE; New-Item -ItemType Directory -Force $d ^| Out-Null; $u='https://services.gradle.org/distributions/gradle-'+$env:GVER+'-bin.zip'; $z=Join-Path $d 'gradle.zip'; Invoke-WebRequest $u -OutFile $z; $expected=(Invoke-RestMethod ($u+'.sha256')).Trim(); if((Get-FileHash $z -Algorithm SHA256).Hash -ne $expected){throw 'Gradle checksum mismatch'}; Expand-Archive $z $d -Force; Remove-Item $z"
+ powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $d=$env:GCACHE; New-Item -ItemType Directory -Force $d; $u='https://services.gradle.org/distributions/gradle-'+$env:GVER+'-bin.zip'; $z=Join-Path $d 'gradle.zip'; Invoke-WebRequest $u -OutFile $z; $expected=(Invoke-RestMethod ($u+'.sha256')).Trim(); if((Get-FileHash $z -Algorithm SHA256).Hash -ne $expected){throw 'Gradle checksum mismatch'}; Expand-Archive $z $d -Force; Remove-Item $z"
  if errorlevel 1 exit /b 1
 )
 call "%GRADLE%" :app:testDebugUnitTest :app:assembleDebug
