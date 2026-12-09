@@ -208,7 +208,7 @@ class MainActivity:ComponentActivity(){
                                 Text("Hard to locate",fontSize=14.sp,color=Muted,modifier=Modifier.align(Alignment.End))
                             }
                             Stepper("Clue volume",config.volume,0,100,5,"%"){stopPreview();update(config.copy(volume=it))}
-                            Text("Use phone volume buttons to adjust media volume.",fontSize=12.sp,color=Muted)
+                            Text("Clue volume also depends on your phone’s media volume.",fontSize=12.sp,color=Muted)
                         }}
                         if(previewError)Text("Sound could not play. Check audio output.",color=Gold)
                         Primary(if(preview==null)"Test sound" else "Stop sound",enabled=config.volume>0){testSound()}

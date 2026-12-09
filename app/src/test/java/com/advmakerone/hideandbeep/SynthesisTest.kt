@@ -10,7 +10,7 @@ class SynthesisTest {
     @Test fun locatorLoudness(){
         val c=Config();val a=Synthesis.samples(c,Random(42));val n=c.duration*Synthesis.RATE/1000
         val rms=kotlin.math.sqrt(a.take(n).sumOf{val x=it.toDouble()/32767;x*x}/n)
-        assertTrue("Default locator RMS: $rms",rms>0.28)
+        assertTrue("Default locator RMS: $rms",rms>0.20)
         val low=Synthesis.samples(c.copy(volume=40),Random(42));val high=Synthesis.samples(c.copy(volume=80),Random(42))
         val lowEnergy=low.sumOf{it.toDouble()*it};val highEnergy=high.sumOf{it.toDouble()*it}
         assertEquals(4.0,highEnergy/lowEnergy,0.01)

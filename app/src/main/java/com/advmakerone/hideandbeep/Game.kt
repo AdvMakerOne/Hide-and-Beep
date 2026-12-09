@@ -21,7 +21,7 @@ class Settings(context:Context){
         val old=!p.getBoolean("v2",false)
         val c=Config(p.getInt("interval",20),p.getInt("delay",15),p.getInt("hz",1700),
             if(old)3 else p.getInt("count",3),if(old)350 else p.getInt("duration",350),if(old)200 else p.getInt("gap",200),
-            if(old)max(80,p.getInt("volume",80)) else p.getInt("volume",80),if(old)Tone.LOCATOR else runCatching{Tone.valueOf(p.getString("tone","LOCATOR")!!)}.getOrDefault(Tone.LOCATOR),
+            p.getInt("volume",80),if(old)Tone.LOCATOR else runCatching{Tone.valueOf(p.getString("tone","LOCATOR")!!)}.getOrDefault(Tone.LOCATOR),
             if(old)ScreenMode.DARK else runCatching{ScreenMode.valueOf(p.getString("screen","DARK")!!)}.getOrDefault(ScreenMode.DARK),
             if(old)true else p.getBoolean("jitter",true),runCatching{Cadence.valueOf(p.getString("cadence","INCREASING")!!)}.getOrDefault(Cadence.INCREASING),p.getInt("difficulty",0)).checked()
         if(old)save(c)
@@ -71,7 +71,7 @@ object Synthesis{
             val rms=sqrt(rawPulse.sumOf{it*it}/n).coerceAtLeast(0.0001)
             // Aim for consistent audible pulse RMS while soft-limiting peaks. The system media
             // stream remains under the user's control. App volume 100% never clips PCM.
-            val gain=0.48/rms
+            val gain=0.36/rms
             val level=c.volume/100.0
             for(i in 0 until n){
                 val x=rawPulse[i]*gain

@@ -4,4 +4,4 @@ Offline Android family scavenger hunt. Add 2–12 players, select game length an
 
 Windows build: `Build_APK.bat`, verified toolchain retained from previous version; output `H:\My Drive\Android Builds\Hide-and-Beep\HideAndBeep.apk`. V2 source not yet compiled or device-qualified. See docs/CURRENT_HANDOFF.md.
 
-Locator pulse is the default (700–6000 Hz filtered noise, 3 short pulses); app volume defaults to 80% with RMS leveling and soft peak limiting. Phone media volume is independent and remains user controlled.
+Locator pulse is the default (700–6000 Hz filtered noise, 3 short pulses); app volume defaults to 80% on fresh installs; existing saved volume is preserved, with conservative RMS leveling and soft peak limiting. Phone media volume is independent and remains user controlled.
