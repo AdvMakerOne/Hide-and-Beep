@@ -4,7 +4,9 @@ plugins {
 }
 android {
     namespace = "com.advmakerone.hideandbeep"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
     defaultConfig {
         applicationId = "com.advmakerone.hideandbeep"
         minSdk = 26
