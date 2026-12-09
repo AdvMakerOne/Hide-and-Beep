@@ -1,0 +1,2 @@
+# Current handoff
+Initial source implementation published; compilation, tests and actual UI/audio qualification not executed in cloud. Next: Windows build via Build_APK.bat, repair any compile/build errors, AndroidTestBench emulator smoke and real control checks, physical screen-off/Doze/audio routing tests. Debug APK output H:\HideAndBeep.apk. Persistent release signing and strict timing under deep Doze remain unqualified. Review sound defaults with owner after listening. No release or CI workflow published.

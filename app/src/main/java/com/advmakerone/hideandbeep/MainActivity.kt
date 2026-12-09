@@ -1,0 +1,131 @@
+package com.advmakerone.hideandbeep
+
+import android.Manifest
+import android.os.Bundle
+import android.os.Build
+import android.os.SystemClock
+import android.view.WindowManager
+import android.media.AudioTrack
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+private val Mint=Color(0xFF65E3C0)
+private val Bg=Color(0xFF101318)
+private val Panel=Color(0xFF1C222B)
+class MainActivity:ComponentActivity(){
+    override fun onCreate(savedInstanceState:Bundle?){
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        volumeControlStream=android.media.AudioManager.STREAM_MUSIC
+        val prefs=Settings(this)
+        setContent {
+            MaterialTheme(colorScheme=darkColorScheme(primary=Mint,background=Bg,surface=Panel,onPrimary=Color(0xFF10241E))){
+                var c by remember{mutableStateOf(prefs.load())}
+                val s by GameService.state.collectAsState()
+                var lab by remember{mutableStateOf(false)}
+                var dark by remember{mutableStateOf(false)}
+                var now by remember{mutableLongStateOf(SystemClock.elapsedRealtime())}
+                var preview by remember{mutableStateOf<AudioTrack?>(null)}
+                fun update(v:Config){c=v.checked();prefs.save(c)}
+                fun stopPreview(){preview?.let{runCatching{it.stop()};it.release()};preview=null}
+                fun previewTone(){stopPreview();preview=runCatching{playTone(c)}.getOrNull()}
+                DisposableEffect(Unit){onDispose{stopPreview()}}
+                LaunchedEffect(preview){if(preview!=null){delay(c.burstMs().toLong()+150);stopPreview()}}
+                LaunchedEffect(s.running){if(!s.running)dark=false else{stopPreview();dark=c.screen==ScreenMode.DARK}}
+                SideEffect{
+                    if(s.running&&c.screen!=ScreenMode.SLEEP)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    val p=window.attributes;p.screenBrightness=if(dark)0.01f else -1f;window.attributes=p
+                }
+                LaunchedEffect(s.running){while(s.running){now=SystemClock.elapsedRealtime();delay(100)}}
+                BackHandler(lab||dark){lab=false;dark=false}
+                Surface(Modifier.fillMaxSize(),color=if(dark)Color.Black else Bg){
+                    if(dark){Box(Modifier.fillMaxSize().clickable{dark=false},contentAlignment=Alignment.Center){Text("Tap to reveal controls",color=Color(0xFF383838))}}
+                    else Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal=22.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                            Text(if(lab)"Sound Lab" else "Hide & Beep",fontSize=26.sp,fontWeight=FontWeight.Bold)
+                            TextButton(onClick={stopPreview();lab=!lab},enabled=!s.running){Text(if(lab)"Done" else "Settings")}
+                        }
+                        if(lab){
+                            Text("Find your signature clue",color=Mint)
+                            Card(colors=CardDefaults.cardColors(containerColor=Panel)){Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                                Choice("Sound",Tone.entries.map{it.name.lowercase().replaceFirstChar(Char::uppercase)},c.tone.ordinal){update(c.copy(tone=Tone.entries[it]))}
+                                Range("Pitch",c.hz,200,8000,100,"Hz"){update(c.copy(hz=it))}
+                                Range("Beeps",c.count,1,10,1,""){update(c.copy(count=it))}
+                                Range("Beep length",c.duration,100,3000,100,"ms"){update(c.copy(duration=it))}
+                                Range("Gap",c.gap,100,2000,50,"ms"){update(c.copy(gap=it))}
+                                Range("Volume",c.volume,0,100,5,"%"){update(c.copy(volume=it))}
+                                Row(verticalAlignment=Alignment.CenterVertically){Text("Vary clue interval",Modifier.weight(1f));Switch(c.jitter,{update(c.copy(jitter=it))})}
+                            }}
+                            Button(onClick={if(preview==null)previewTone() else stopPreview()},modifier=Modifier.fillMaxWidth().height(54.dp)){Text(if(preview==null)"Test sound" else "Stop preview")}
+                            TextButton(onClick={stopPreview();update(Config(interval=c.interval,delay=c.delay,screen=c.screen))}){Text("Reset sound defaults")}
+                        }else{
+                            val remain=if(!s.running)c.interval*1000L else if(s.paused)s.remaining else (s.next-now).coerceAtLeast(0)
+                            val secs=(remain+999)/1000
+                            val maxTime=if(s.hiding)c.delay else c.interval
+                            Box(Modifier.fillMaxWidth().height(228.dp),contentAlignment=Alignment.Center){
+                                CircularProgressIndicator(progress={if(!s.running)1f else (remain/(maxTime.coerceAtLeast(1)*1000f)).coerceIn(0f,1f)},modifier=Modifier.size(215.dp),color=Mint,trackColor=Panel,strokeWidth=5.dp)
+                                Column(horizontalAlignment=Alignment.CenterHorizontally){
+                                    Text(if(s.hiding)"HIDING TIME" else "NEXT CLUE",color=Color(0xFF9AA8B5),fontSize=12.sp,letterSpacing=2.sp)
+                                    Text("%02d:%02d".format(secs/60,secs%60),fontSize=48.sp,fontWeight=FontWeight.Light)
+                                    Text(if(s.paused)"Paused" else if(s.running)"Clues: ${s.clues}" else "Ready to play",color=Mint)
+                                }
+                            }
+                            if(!s.running){
+                                Card(colors=CardDefaults.cardColors(containerColor=Panel)){Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                    Range("Time between clues",c.interval,5,300,5,"sec"){update(c.copy(interval=it))}
+                                    Range("Hiding delay",c.delay,0,300,5,"sec"){update(c.copy(delay=it))}
+                                    Choice("Screen",listOf("Allow sleep","Keep awake","Dark"),c.screen.ordinal){update(c.copy(screen=ScreenMode.entries[it]))}
+                                }}
+                                if(c.volume==0)Text("Sound volume is zero.",color=Color(0xFFFFBA85))
+                                if(c.burstMs()>=c.interval*1000)Text("Long sound pattern extends the clue interval.",color=Color(0xFFFFBA85))
+                                OutlinedButton(onClick={if(preview==null)previewTone() else stopPreview()},modifier=Modifier.fillMaxWidth()){Text(if(preview==null)"Test sound" else "Stop preview")}
+                                Button(onClick={
+                                    stopPreview()
+                                    if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)
+                                    GameService.action(this@MainActivity,GameService.START)
+                                },enabled=c.volume>0,modifier=Modifier.fillMaxWidth().height(60.dp),shape=RoundedCornerShape(20.dp)){Text("Start game",fontSize=18.sp)}
+                            }else{
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                    OutlinedButton(onClick={GameService.action(this@MainActivity,GameService.PAUSE)},modifier=Modifier.weight(1f)){Text(if(s.paused)"Resume" else "Pause")}
+                                    OutlinedButton(onClick={GameService.action(this@MainActivity,GameService.NOW)},enabled=!s.paused,modifier=Modifier.weight(1f)){Text("Beep now")}
+                                }
+                                if(c.screen!=ScreenMode.SLEEP)TextButton(onClick={dark=true},modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Dark screen")}
+                                Button(onClick={GameService.action(this@MainActivity,GameService.STOP)},modifier=Modifier.fillMaxWidth().height(60.dp)){Text("End game")}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+@Composable private fun Range(label:String,value:Int,min:Int,max:Int,step:Int,unit:String,onChange:(Int)->Unit){
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label);Text("$value $unit",color=Mint)}
+    Slider(value=value.toFloat(),onValueChange={onChange((min+((it-min)/step).roundToInt()*step).coerceIn(min,max))},valueRange=min.toFloat()..max.toFloat())
+}
+@Composable private fun Choice(label:String,options:List<String>,selected:Int,onChange:(Int)->Unit){
+    var expanded by remember{mutableStateOf(false)}
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+        Text(label)
+        Box{TextButton(onClick={expanded=true}){Text(options[selected]+"  ▾")}
+            DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){options.forEachIndexed{i,v->DropdownMenuItem(text={Text(v)},onClick={expanded=false;onChange(i)})}}
+        }
+    }
+}
