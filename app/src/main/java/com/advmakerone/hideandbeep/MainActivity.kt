@@ -169,30 +169,28 @@ class MainActivity:ComponentActivity(){
                 when(screen){
                     "home"->{
                         Header("Hide & Beep","Settings",{go("settings")})
-                        Box(Modifier.fillMaxWidth().weight(0.78f),contentAlignment=Alignment.Center){
-                            Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
-                                RadarMark(Modifier.size(68.dp))
-                                Text("Ready to hunt?",fontSize=29.sp,fontWeight=FontWeight.ExtraBold,color=Color.White)
-                                Text("Hide it. Hear it. Find it.",fontSize=14.sp,color=Muted)
-                            }
+                        Column(Modifier.fillMaxWidth().padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            RadarMark(Modifier.size(56.dp))
+                            Text("Ready to hunt?",fontSize=27.sp,fontWeight=FontWeight.ExtraBold,color=Color.White,textAlign=TextAlign.Center)
                         }
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Text("Players",color=Color.White,fontWeight=FontWeight.Bold,fontSize=18.sp,modifier=Modifier.weight(1f))
                             TextButton(onClick={go("participation")},enabled=players.isNotEmpty()){Text("Who plays?")}
                             TextButton(onClick={go("players")}){Text(if(players.isEmpty())"Add players" else "Edit players")}
                         }
-                        if(players.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth().clip(Shape).background(Panel),contentAlignment=Alignment.Center){Text("Add at least two players",color=Muted)}
-                        else PlayerGrid(participants,Modifier.weight(1.5f),compact=true,onTap={p->editing=p.id;go("edit")})
+                        if(participants.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth().clip(Shape).background(Panel),contentAlignment=Alignment.Center){Text("Add at least two players",color=Muted)}
+                        else PlayerGrid(participants,Modifier.weight(1f),compact=true,onTap={p->editing=p.id;go("edit")})
                         Surface(shape=Shape,color=Panel){Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)){
-                            CompactChoice("Hider",hiderModes,if(manual)1 else if(fixed!=null)2 else 0){mode->
+                            val hiderOptions=if(fixed!=null)hiderModes.dropLast(1)+("Same hider: "+players.firstOrNull{it.id==fixed}?.name.orEmpty()) else hiderModes
+                            CompactChoice("Hider",hiderOptions,if(manual)1 else if(fixed!=null)2 else 0){mode->
                                 if(mode==2){go("fixedHider")}else{manual=mode==1;fixed=null;store.saveSetup(turns,fixed,manual)}
                             }
                             val rotating=!manual&&fixed==null
                             NumberChoice(if(rotating)"Turns per player" else "Rounds",if(rotating)turns else rounds,if(rotating)20 else 100){n->
                                 if(rotating){turns=n;store.saveSetup(turns,fixed,manual)}else{rounds=n;store.saveRounds(rounds)}
                             }
-                            Text(if(participants.size>=2)"${if(rotating)participants.size*turns else rounds} total rounds" else "Select at least two players",fontSize=12.sp,color=Muted)
-                            if(fixed!=null)SettingLink("Hiding every round",players.firstOrNull{it.id==fixed}?.name.orEmpty()){go("fixedHider")}
+                            Text(if(participants.size>=2)"${if(rotating)participants.size*turns else rounds} total rounds" else "Select at least two players",fontSize=12.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+
                         }}
                         Primary("Start game",enabled=participants.size>=2,onClick={startMatch()})
                         TextButton(onClick={go("history")},modifier=Modifier.fillMaxWidth()){Text("Game history")}
