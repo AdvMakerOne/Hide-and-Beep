@@ -38,6 +38,10 @@ class MainActivity:ComponentActivity(){
             MaterialTheme(colorScheme=darkColorScheme(primary=Mint,background=Bg,surface=Panel,onPrimary=Color(0xFF10241E))){
                 var c by remember{mutableStateOf(prefs.load())}
                 val s by GameService.state.collectAsState()
+                var player by remember{mutableStateOf("Player")}
+                var scores by remember{mutableStateOf(Scores(this).load())}
+                var board by remember{mutableStateOf(false)}
+                var confirmClear by remember{mutableStateOf(false)}
                 var lab by remember{mutableStateOf(false)}
                 var dark by remember{mutableStateOf(false)}
                 var now by remember{mutableLongStateOf(SystemClock.elapsedRealtime())}
@@ -47,22 +51,34 @@ class MainActivity:ComponentActivity(){
                 fun previewTone(){stopPreview();preview=runCatching{playTone(c)}.getOrNull()}
                 DisposableEffect(Unit){onDispose{stopPreview()}}
                 LaunchedEffect(preview){if(preview!=null){delay(c.burstMs().toLong()+150);stopPreview()}}
-                LaunchedEffect(s.running){if(!s.running)dark=false else{stopPreview();dark=c.screen==ScreenMode.DARK}}
+                LaunchedEffect(s.running){if(!s.running){dark=false;scores=Scores(this@MainActivity).load()} else{stopPreview();dark=c.screen==ScreenMode.DARK}}
                 SideEffect{
                     if(s.running&&c.screen!=ScreenMode.SLEEP)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     val p=window.attributes;p.screenBrightness=if(dark)0.01f else -1f;window.attributes=p
                 }
                 LaunchedEffect(s.running){while(s.running){now=SystemClock.elapsedRealtime();delay(100)}}
-                BackHandler(lab||dark){lab=false;dark=false}
+                BackHandler(lab||dark||board){lab=false;dark=false;board=false}
                 Surface(Modifier.fillMaxSize(),color=if(dark)Color.Black else Bg){
-                    if(dark){Box(Modifier.fillMaxSize().clickable{dark=false},contentAlignment=Alignment.Center){Text("Tap to reveal controls",color=Color(0xFF383838))}}
+                    if(dark){Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                        val elapsed=if(s.paused)s.pausedAt-s.started else now-s.started
+                        Text(if(s.hiding)"GET READY" else s.player,color=Color(0xFF829E94),fontSize=20.sp)
+                        Text(if(s.hiding)formatTime((s.next-now).coerceAtLeast(0)) else formatTime(elapsed.coerceAtLeast(0)),color=Color(0xFF829E94),fontSize=44.sp)
+                        Spacer(Modifier.height(32.dp))
+                        OutlinedButton(onClick={GameService.action(this@MainActivity,GameService.FOUND)},enabled=!s.hiding&&!s.paused,modifier=Modifier.size(180.dp),shape=RoundedCornerShape(90.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=Color(0xFF83B5A4))){Text("FOUND IT!",fontSize=22.sp)}
+                        TextButton(onClick={dark=false}){Text("Game controls",color=Color(0xFF657C74))}
+                    }}
                     else Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal=22.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-                            Text(if(lab)"Sound Lab" else "Hide & Beep",fontSize=26.sp,fontWeight=FontWeight.Bold)
-                            TextButton(onClick={stopPreview();lab=!lab},enabled=!s.running){Text(if(lab)"Done" else "Settings")}
+                            Text(if(board)"Scoreboard" else if(lab)"Sound Lab" else "Hide & Beep",fontSize=26.sp,fontWeight=FontWeight.Bold)
+                            TextButton(onClick={stopPreview();if(board)board=false else lab=!lab},enabled=!s.running){Text(if(lab||board)"Done" else "Settings")}
                         }
-                        if(lab){
+                        if(board){
+                            if(scores.isEmpty())Text("No completed hunts yet.")
+                            scores.groupBy{it.player}.entries.sortedBy{it.value.minOf{r->r.millis}}.forEachIndexed{i,e->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text("${i+1}. ${e.key}",fontWeight=FontWeight.Bold);Text("Best: ${formatTime(e.value.minOf{it.millis})} · Hunts: ${e.value.size}");Text("Total: ${formatTime(e.value.sumOf{it.millis})}")}}}
+                            TextButton(onClick={confirmClear=true}){Text("Clear scores")}
+                            if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},title={Text("Clear scores?")},text={Text("This removes all saved hunt times.")},confirmButton={TextButton(onClick={Scores(this@MainActivity).clear();scores=emptyList();confirmClear=false}){Text("Clear")}},dismissButton={TextButton(onClick={confirmClear=false}){Text("Cancel")}})
+                        }else if(lab){
                             Text("Find your signature clue",color=Mint)
                             Card(colors=CardDefaults.cardColors(containerColor=Panel)){Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                                 Choice("Sound",Tone.entries.map{it.name.lowercase().replaceFirstChar(Char::uppercase)},c.tone.ordinal){update(c.copy(tone=Tone.entries[it]))}
@@ -71,7 +87,8 @@ class MainActivity:ComponentActivity(){
                                 Range("Beep length",c.duration,100,3000,100,"ms"){update(c.copy(duration=it))}
                                 Range("Gap",c.gap,100,2000,50,"ms"){update(c.copy(gap=it))}
                                 Range("Volume",c.volume,0,100,5,"%"){update(c.copy(volume=it))}
-                                Row(verticalAlignment=Alignment.CenterVertically){Text("Vary clue interval",Modifier.weight(1f));Switch(c.jitter,{update(c.copy(jitter=it))})}
+                                Choice("Cadence",listOf("Constant","More frequent","Less frequent"),c.cadence.ordinal){update(c.copy(cadence=Cadence.entries[it]))}
+                                Row(verticalAlignment=Alignment.CenterVertically){Text("Randomize timing ±15%",Modifier.weight(1f));Switch(c.jitter,{update(c.copy(jitter=it))})}
                             }}
                             Button(onClick={if(preview==null)previewTone() else stopPreview()},modifier=Modifier.fillMaxWidth().height(54.dp)){Text(if(preview==null)"Test sound" else "Stop preview")}
                             TextButton(onClick={stopPreview();update(Config(interval=c.interval,delay=c.delay,screen=c.screen))}){Text("Reset sound defaults")}
@@ -82,12 +99,15 @@ class MainActivity:ComponentActivity(){
                             Box(Modifier.fillMaxWidth().height(228.dp),contentAlignment=Alignment.Center){
                                 CircularProgressIndicator(progress={if(!s.running)1f else (remain/(maxTime.coerceAtLeast(1)*1000f)).coerceIn(0f,1f)},modifier=Modifier.size(215.dp),color=Mint,trackColor=Panel,strokeWidth=5.dp)
                                 Column(horizontalAlignment=Alignment.CenterHorizontally){
-                                    Text(if(s.hiding)"HIDING TIME" else "NEXT CLUE",color=Color(0xFF9AA8B5),fontSize=12.sp,letterSpacing=2.sp)
-                                    Text("%02d:%02d".format(secs/60,secs%60),fontSize=48.sp,fontWeight=FontWeight.Light)
+                                    Text(if(s.hiding)"HIDING TIME" else if(s.running)"SEARCH TIME" else "CLUE INTERVAL",color=Color(0xFF9AA8B5),fontSize=12.sp,letterSpacing=2.sp)
+                                    Text(if(s.running&&!s.hiding)formatTime((if(s.paused)s.pausedAt-s.started else now-s.started).coerceAtLeast(0)) else "%02d:%02d".format(secs/60,secs%60),fontSize=48.sp,fontWeight=FontWeight.Light)
                                     Text(if(s.paused)"Paused" else if(s.running)"Clues: ${s.clues}" else "Ready to play",color=Mint)
                                 }
                             }
                             if(!s.running){
+                                s.result?.let{Text("Found in ${formatTime(it)}",color=Mint,fontSize=24.sp,fontWeight=FontWeight.Bold)}
+                                OutlinedTextField(value=player,onValueChange={player=it.take(40)},label={Text("Player or team")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                                TextButton(onClick={scores=Scores(this@MainActivity).load();board=true}){Text("Scoreboard")}
                                 Card(colors=CardDefaults.cardColors(containerColor=Panel)){Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                                     Range("Time between clues",c.interval,5,300,5,"sec"){update(c.copy(interval=it))}
                                     Range("Hiding delay",c.delay,0,300,5,"sec"){update(c.copy(delay=it))}
@@ -99,12 +119,13 @@ class MainActivity:ComponentActivity(){
                                 Button(onClick={
                                     stopPreview()
                                     if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)
-                                    GameService.action(this@MainActivity,GameService.START)
+                                    GameService.action(this@MainActivity,GameService.START,player)
                                 },enabled=c.volume>0,modifier=Modifier.fillMaxWidth().height(60.dp),shape=RoundedCornerShape(20.dp)){Text("Start game",fontSize=18.sp)}
                             }else{
+                                Button(onClick={GameService.action(this@MainActivity,GameService.FOUND)},enabled=!s.hiding&&!s.paused,modifier=Modifier.fillMaxWidth().height(72.dp)){Text("FOUND IT!",fontSize=22.sp)}
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
                                     OutlinedButton(onClick={GameService.action(this@MainActivity,GameService.PAUSE)},modifier=Modifier.weight(1f)){Text(if(s.paused)"Resume" else "Pause")}
-                                    OutlinedButton(onClick={GameService.action(this@MainActivity,GameService.NOW)},enabled=!s.paused,modifier=Modifier.weight(1f)){Text("Beep now")}
+                                    OutlinedButton(onClick={GameService.action(this@MainActivity,GameService.NOW)},enabled=!s.paused&&!s.hiding,modifier=Modifier.weight(1f)){Text("Beep now")}
                                 }
                                 if(c.screen!=ScreenMode.SLEEP)TextButton(onClick={dark=true},modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Dark screen")}
                                 Button(onClick={GameService.action(this@MainActivity,GameService.STOP)},modifier=Modifier.fillMaxWidth().height(60.dp)){Text("End game")}
@@ -129,3 +150,5 @@ class MainActivity:ComponentActivity(){
         }
     }
 }
+
+private fun formatTime(ms:Long):String {val seconds=ms/1000;return "%02d:%02d.%01d".format(seconds/60,seconds%60,(ms%1000)/100)}

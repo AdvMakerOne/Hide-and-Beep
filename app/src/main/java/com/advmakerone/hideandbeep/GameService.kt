@@ -8,12 +8,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.random.Random
 import kotlin.math.max
 
-data class GameState(val running:Boolean=false,val paused:Boolean=false,val next:Long=0,val clues:Int=0,val hiding:Boolean=false,val remaining:Long=0)
+data class GameState(val running:Boolean=false,val paused:Boolean=false,val next:Long=0,val clues:Int=0,val hiding:Boolean=false,val remaining:Long=0,val started:Long=0,val pausedAt:Long=0,val result:Long?=null,val player:String="Player")
 class GameService:Service(){
     companion object {
         val state=MutableStateFlow(GameState())
-        const val START="start"; const val STOP="stop"; const val PAUSE="pause"; const val NOW="now"
-        fun action(c:Context,a:String){val i=Intent(c,GameService::class.java).setAction(a); if(a==START)c.startForegroundService(i) else c.startService(i)}
+        const val FOUND="found"; const val START="start"; const val STOP="stop"; const val PAUSE="pause"; const val NOW="now"
+        fun action(c:Context,a:String,player:String="Player"){val i=Intent(c,GameService::class.java).setAction(a).putExtra("player",player); if(a==START)c.startForegroundService(i) else c.startService(i)}
     }
     private val handler=Handler(Looper.getMainLooper())
     private var lock:PowerManager.WakeLock?=null
@@ -27,16 +27,17 @@ class GameService:Service(){
                 config=Settings(this).load()
                 startForeground(1,notification())
                 lock=(getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"HideAndBeep:Game").apply{acquire()}
-                state.value=GameState(running=true,hiding=config.delay>0)
+                state.value=GameState(running=true,hiding=true,player=i.getStringExtra("player")?.trim()?.take(40)?.ifBlank{"Player"} ?: "Player")
                 schedule(config.delay*1000L)
             }
             STOP -> stopGame()
+            FOUND -> {val s=state.value;if(s.running&&!s.hiding&&!s.paused){val elapsed=(SystemClock.elapsedRealtime()-s.started).coerceAtLeast(0);Scores(this).add(RoundResult(s.player,elapsed));stopGame(elapsed)}}
             PAUSE -> if(state.value.running){
                 val s=state.value
-                if(s.paused){state.value=s.copy(paused=false);schedule(s.remaining)}
-                else {handler.removeCallbacks(tick);releaseAudio();state.value=s.copy(paused=true,remaining=max(0,s.next-SystemClock.elapsedRealtime()))}
+                if(s.paused){state.value=s.copy(paused=false,started=if(s.started>0)s.started+SystemClock.elapsedRealtime()-s.pausedAt else 0);schedule(s.remaining)}
+                else {handler.removeCallbacks(tick);releaseAudio();state.value=s.copy(paused=true,pausedAt=SystemClock.elapsedRealtime(),remaining=max(0,s.next-SystemClock.elapsedRealtime()))}
             }
-            NOW -> if(state.value.running&&!state.value.paused){handler.removeCallbacks(tick);clue()}
+            NOW -> if(state.value.running&&!state.value.paused&&!state.value.hiding){handler.removeCallbacks(tick);clue()}
         }
         return START_NOT_STICKY
     }
@@ -48,15 +49,16 @@ class GameService:Service(){
         if(!state.value.running||state.value.paused)return
         releaseAudio()
         player=runCatching{playTone(config)}.getOrNull()
-        state.value=state.value.copy(clues=state.value.clues+1,hiding=false)
-        val base=config.periodMs()
-        val period=if(config.jitter)max(config.burstMs()+100L,(base*Random.nextDouble(.8,1.2)).toLong()) else base
+        val s=state.value
+        val now=SystemClock.elapsedRealtime()
+        state.value=s.copy(clues=s.clues+1,hiding=false,started=if(s.hiding)now else s.started)
+        val period=ClueTiming.nextMs(config,now-state.value.started,Random.nextDouble())
         schedule(period)
     }
     private fun releaseAudio(){player?.let{runCatching{it.stop()};it.release()};player=null}
-    private fun stopGame(){cleanup();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
-    private fun cleanup(){handler.removeCallbacks(tick);releaseAudio();lock?.let{if(it.isHeld)it.release()};lock=null;state.value=GameState()}
-    override fun onDestroy(){cleanup();super.onDestroy()}
+    private fun stopGame(result:Long?=null){cleanup();state.value=GameState(result=result);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
+    private fun cleanup(){handler.removeCallbacks(tick);releaseAudio();lock?.let{if(it.isHeld)it.release()};lock=null}
+    override fun onDestroy(){cleanup();if(state.value.running)state.value=GameState();super.onDestroy()}
     private fun notification():Notification{
         val nm=getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("game","Active game",NotificationManager.IMPORTANCE_LOW))
