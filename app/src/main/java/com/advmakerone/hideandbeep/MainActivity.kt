@@ -1,176 +1,533 @@
 package com.advmakerone.hideandbeep
 
 import android.Manifest
-import android.os.Bundle
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.media.AudioManager
+import android.media.AudioTrack
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
-import android.media.AudioTrack
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
+import java.io.File
+import java.util.UUID
+import kotlin.math.*
 
-private val Mint=Color(0xFF65E3C0)
-private val Bg=Color(0xFF101318)
-private val Panel=Color(0xFF1C222B)
+private val Mint=Color(0xFF72E8BB)
+private val Ink=Color(0xFF101722)
+private val Panel=Color(0xFF202B3C)
+private val Muted=Color(0xFFB6C4D5)
+private val Gold=Color(0xFFFFD16A)
+private val Palette=listOf(Color(0xFF395A8A),Color(0xFF67538E),Color(0xFF2A695D),Color(0xFF945348),Color(0xFF856331),Color(0xFF405E79))
+private val Animals=listOf("🦖","🦊","🐯","🐻","🐼","🐸","🦁","🐙","🐱","🐶","🦉","🚀")
+private val Shape=RoundedCornerShape(20.dp)
+
 class MainActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
-        volumeControlStream=android.media.AudioManager.STREAM_MUSIC
-        val prefs=Settings(this)
-        setContent {
-            MaterialTheme(colorScheme=darkColorScheme(primary=Mint,background=Bg,surface=Panel,onPrimary=Color(0xFF10241E))){
-                var c by remember{mutableStateOf(prefs.load())}
-                val s by GameService.state.collectAsState()
-                var roster by remember{mutableStateOf(Roster(this).load())}
-                var player by rememberSaveable{mutableStateOf(roster.firstOrNull() ?: "Player")}
-                var rosterOpen by remember{mutableStateOf(false)}
-                var newName by remember{mutableStateOf("")}
-                var previewError by remember{mutableStateOf(false)}
-                var scores by remember{mutableStateOf(Scores(this).load())}
-                var board by remember{mutableStateOf(false)}
-                var confirmEnd by remember{mutableStateOf(false)}
-                var confirmClear by remember{mutableStateOf(false)}
-                var lab by remember{mutableStateOf(false)}
-                var dark by rememberSaveable{mutableStateOf(false)}
-                var now by remember{mutableLongStateOf(SystemClock.elapsedRealtime())}
-                var preview by remember{mutableStateOf<AudioTrack?>(null)}
-                fun update(v:Config){c=v.checked();prefs.save(c)}
-                fun stopPreview(){preview?.let{runCatching{it.stop()};it.release()};preview=null}
-                fun previewTone(){stopPreview();preview=runCatching{playTone(c)}.getOrNull();previewError=preview==null}
-                DisposableEffect(Unit){onDispose{stopPreview()}}
-                LaunchedEffect(preview){if(preview!=null){delay(c.burstMs().toLong()+150);stopPreview()}}
-                LaunchedEffect(s.running){if(!s.running){dark=false;scores=Scores(this@MainActivity).load()} else{stopPreview();dark=c.screen==ScreenMode.DARK}}
-                SideEffect{
-                    if(s.running&&c.screen!=ScreenMode.SLEEP)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    val p=window.attributes;p.screenBrightness=if(dark)0.03f else -1f;window.attributes=p
-                }
-                LaunchedEffect(s.running){while(s.running){now=SystemClock.elapsedRealtime();delay(100)}}
-                BackHandler(lab||dark||board){lab=false;dark=false;board=false}
-                Surface(Modifier.fillMaxSize(),color=if(dark)Color.Black else Bg){
-                    if(dark){Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                        val elapsed=if(s.paused)s.pausedAt-s.started else now-s.started
-                        Text(if(s.paused)"PAUSED" else if(s.hiding)"GET READY" else s.player,color=Color(0xFF829E94),fontSize=20.sp)
-                        Text(if(s.hiding)formatTime((if(s.paused)s.remaining else s.next-now).coerceAtLeast(0)) else formatTime(elapsed.coerceAtLeast(0)),color=Color(0xFF829E94),fontSize=44.sp)
-                        Spacer(Modifier.height(32.dp))
-                        OutlinedButton(onClick={GameService.action(this@MainActivity,GameService.FOUND)},enabled=!s.hiding&&!s.paused,modifier=Modifier.size(180.dp),shape=RoundedCornerShape(90.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=Color(0xFF83B5A4))){Text("FOUND IT!",fontSize=22.sp)}
-                        TextButton(onClick={dark=false}){Text("Game controls",color=Color(0xFF829E94))}
-                    }}
-                    else Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal=22.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-                            Text(if(board)"Scoreboard" else if(lab)"Sound Lab" else "Hide & Beep",fontSize=26.sp,fontWeight=FontWeight.Bold)
-                            TextButton(onClick={stopPreview();if(board)board=false else lab=!lab},enabled=!s.running){Text(if(lab||board)"Done" else "Settings")}
+        volumeControlStream=AudioManager.STREAM_MUSIC
+        setContent{
+            MaterialTheme(colorScheme=darkColorScheme(primary=Mint,onPrimary=Color(0xFF102B22),background=Ink,surface=Panel,
+                onSurface=Color.White,onSurfaceVariant=Muted,secondary=Gold)){
+                App()
+            }
+        }
+    }
+    @Composable private fun App(){
+        val store=remember{MatchStore(this)}
+        val prefs=remember{Settings(this)}
+        var players by remember{mutableStateOf(store.players())}
+        var match by remember{mutableStateOf(store.active())}
+        var config by remember{mutableStateOf(prefs.load())}
+        var turns by remember{mutableIntStateOf(store.turns())}
+        var fixed by remember{mutableStateOf(store.fixed()?.takeIf{id->players.any{it.id==id}})}
+        var screen by rememberSaveable{mutableStateOf(if(match!=null)"match" else "home")}
+        val state by GameService.state.collectAsState()
+        var now by remember{mutableLongStateOf(SystemClock.elapsedRealtime())}
+        var preview by remember{mutableStateOf<AudioTrack?>(null)}
+        var previewError by remember{mutableStateOf(false)}
+        var editing by rememberSaveable{mutableStateOf<String?>(null)}
+        var newId by rememberSaveable{mutableStateOf(UUID.randomUUID().toString())}
+        var confirm by remember{mutableStateOf<String?>(null)}
+        var menu by remember{mutableStateOf(false)}
+        var selectedHistory by remember{mutableStateOf<Match?>(null)}
+        var notice by remember{mutableStateOf<String?>(null)}
+        val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){}
+        fun update(c:Config){config=c.checked();prefs.save(config)}
+        fun stopPreview(){preview?.let{runCatching{it.stop()};it.release()};preview=null}
+        fun testSound(){if(preview!=null){stopPreview();return};preview=runCatching{playTone(config)}.getOrNull();previewError=preview==null}
+        fun go(page:String){stopPreview();screen=page;notice=null}
+        fun setRoster(list:List<Player>){players=list;store.savePlayers(list);if(fixed!=null&&list.none{it.id==fixed})fixed=null;store.saveSetup(turns,fixed)}
+        fun startMatch(){
+            if(players.size<2)return
+            stopPreview()
+            val m=Match(players=players.toList(),turns=turns,fixedHider=fixed,first=0)
+            store.save(m);match=m;screen="match";notice=null
+            if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        fun endMatch(){if(state.running)GameService.action(this,GameService.STOP,state.roundToken);store.clearActive();match=null;screen="home";menu=false;confirm=null}
+        fun act(a:String,finder:String?=null){match?.let{GameService.action(this,a,it.token,finder)}}
+        DisposableEffect(Unit){onDispose{stopPreview()}}
+        LaunchedEffect(preview){if(preview!=null){delay(config.burstMs()+200L);stopPreview()}}
+        LaunchedEffect(state.running,state.error){
+            match=store.active()
+            if(state.running)screen="match"
+            if(state.error!=null)notice=state.error
+        }
+        LaunchedEffect(state.running){while(state.running){now=SystemClock.elapsedRealtime();delay(100)}}
+        val hunting=screen=="match"&&state.running
+        val dim=hunting&&config.screen==ScreenMode.DARK
+        SideEffect{
+            if(hunting&&config.screen!=ScreenMode.SLEEP)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val w=window.attributes
+            val brightness=if(dim)0.035f else -1f
+            if(w.screenBrightness!=brightness){w.screenBrightness=brightness;window.attributes=w}
+        }
+        BackHandler(screen!="home"){
+            when(screen){
+                "match"->if(match?.complete==true)endMatch() else confirm="end"
+                "edit"->go("players")
+                "sound","advanced","timing"->go("settings")
+                "historyDetail"->go("history")
+                else->go("home")
+            }
+        }
+        val background=if(dim)Brush.verticalGradient(listOf(Color.Black,Color.Black)) else Brush.verticalGradient(listOf(Color(0xFF182437),Ink))
+        Box(Modifier.fillMaxSize().background(background)){
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=18.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                when(screen){
+                    "home"->{
+                        Header("Hide & Beep","Settings",{go("settings")})
+                        Box(Modifier.fillMaxWidth().weight(0.78f),contentAlignment=Alignment.Center){
+                            Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                RadarMark(Modifier.size(68.dp))
+                                Text("Ready to hunt?",fontSize=29.sp,fontWeight=FontWeight.ExtraBold,color=Color.White)
+                                Text("Hide it. Hear it. Find it.",fontSize=14.sp,color=Muted)
+                            }
                         }
-                        if(board){
-                            if(scores.isEmpty())Text("No completed hunts yet.")
-                            scores.groupBy{it.player}.entries.sortedBy{it.value.minOf{r->r.millis}}.forEachIndexed{i,e->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text("${i+1}. ${e.key}",fontWeight=FontWeight.Bold);Text("Best: ${formatTime(e.value.minOf{it.millis})} · Hunts: ${e.value.size}");Text("Total: ${formatTime(e.value.sumOf{it.millis})}");Text("Average: ${formatTime(e.value.sumOf{it.millis}/e.value.size)}")}}}
-                            TextButton(onClick={confirmClear=true}){Text("Clear scores")}
-                            if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},title={Text("Clear scores?")},text={Text("This removes all saved hunt times.")},confirmButton={TextButton(onClick={Scores(this@MainActivity).clear();scores=emptyList();confirmClear=false}){Text("Clear")}},dismissButton={TextButton(onClick={confirmClear=false}){Text("Cancel")}})
-                        }else if(lab){
-                            Text("Tune your clues",color=Mint)
-                            if(previewError)Text("Unable to preview sound. Check audio output.",color=Color(0xFFFFBA85))
-                            Card(colors=CardDefaults.cardColors(containerColor=Panel)){Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                                Choice("Sound",Tone.entries.map{it.name.lowercase().replaceFirstChar(Char::uppercase)},c.tone.ordinal){update(c.copy(tone=Tone.entries[it]))}
-                                Range("Pitch",c.hz,200,8000,100,"Hz"){update(c.copy(hz=it))}
-                                Range("Beeps",c.count,1,10,1,""){update(c.copy(count=it))}
-                                Range("Beep length",c.duration,100,3000,100,"ms"){update(c.copy(duration=it))}
-                                Range("Gap",c.gap,100,2000,50,"ms"){update(c.copy(gap=it))}
-                                Range("Volume",c.volume,0,100,5,"%"){update(c.copy(volume=it))}
-                                Choice("Cadence",listOf("Constant","More frequent","Less frequent"),c.cadence.ordinal){update(c.copy(cadence=Cadence.entries[it]))}
-                                Row(verticalAlignment=Alignment.CenterVertically){Text("Randomize timing ±15%",Modifier.weight(1f));Switch(c.jitter,{update(c.copy(jitter=it))})}
-                            }}
-                            Button(onClick={if(preview==null)previewTone() else stopPreview()},modifier=Modifier.fillMaxWidth().height(54.dp)){Text(if(preview==null)"Test sound" else "Stop preview")}
-                            TextButton(onClick={stopPreview();update(Config(interval=c.interval,delay=c.delay,screen=c.screen))}){Text("Reset sound defaults")}
-                        }else{
-                            val remain=if(!s.running)c.interval*1000L else if(s.paused)s.remaining else (s.next-now).coerceAtLeast(0)
-                            val secs=(remain+999)/1000
-                            val maxTime=if(s.hiding)c.delay else c.interval
-                            Box(Modifier.fillMaxWidth().height(228.dp),contentAlignment=Alignment.Center){
-                                CircularProgressIndicator(progress={if(!s.running||!s.hiding)1f else (remain/(maxTime.coerceAtLeast(1)*1000f)).coerceIn(0f,1f)},modifier=Modifier.size(215.dp),color=Mint,trackColor=Panel,strokeWidth=5.dp)
-                                Column(horizontalAlignment=Alignment.CenterHorizontally){
-                                    Text(if(s.hiding)"HIDING TIME" else if(s.running)"SEARCH TIME" else "CLUE INTERVAL",color=Color(0xFF9AA8B5),fontSize=12.sp,letterSpacing=2.sp)
-                                    Text(if(s.running&&!s.hiding)formatTime((if(s.paused)s.pausedAt-s.started else now-s.started).coerceAtLeast(0)) else "%02d:%02d".format(secs/60,secs%60),fontSize=48.sp,fontWeight=FontWeight.Light)
-                                    Text(if(s.paused)"Paused" else if(s.running)"Clues: ${s.clues}" else "Ready to play",color=Mint)
-                                }
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Text("Players",fontWeight=FontWeight.Bold,fontSize=18.sp,modifier=Modifier.weight(1f))
+                            TextButton(onClick={go("players")}){Text(if(players.isEmpty())"Add players" else "Edit players")}
+                        }
+                        if(players.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth().clip(Shape).background(Panel),contentAlignment=Alignment.Center){Text("Add at least two players",color=Muted)}
+                        else PlayerGrid(players,Modifier.weight(1.5f),compact=true,onTap={p->editing=p.id;go("edit")})
+                        Surface(shape=Shape,color=Panel){Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)){
+                            CompactChoice("Game length",listOf("Quick","Standard","Extended","Marathon"),listOf(1,2,3,5).indexOf(turns).coerceAtLeast(0)){
+                                turns=listOf(1,2,3,5)[it];store.saveSetup(turns,fixed)
                             }
-                            if(!s.running){
-                                s.result?.let{Text("Found in ${formatTime(it)}",color=Mint,fontSize=24.sp,fontWeight=FontWeight.Bold)}
-                                s.error?.let{Text(it,color=Color(0xFFFFBA85))}
-                                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                                    OutlinedTextField(value=player,onValueChange={player=it.take(40)},label={Text("Player or team")},singleLine=true,modifier=Modifier.weight(1f))
-                                    TextButton(onClick={rosterOpen=true}){Text("Players")}
-                                }
-                                if(rosterOpen)AlertDialog(onDismissRequest={rosterOpen=false},title={Text("Players & teams")},text={
-                                    Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){
-                                        roster.forEach{name->Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={player=name;rosterOpen=false},modifier=Modifier.weight(1f)){Text(name)};TextButton(onClick={roster=roster-name;Roster(this@MainActivity).save(roster)}){Text("Remove")}}}
-                                        OutlinedTextField(value=newName,onValueChange={newName=it.take(40)},label={Text("New name")},singleLine=true)
-                                        TextButton(onClick={val name=newName.trim();if(name.isNotEmpty()&&name !in roster){roster=roster+name;Roster(this@MainActivity).save(roster);player=name;newName=""}}){Text("Add")}
+                            val rounds=if(fixed==null)players.size*turns else (players.size-1).coerceAtLeast(0)*turns
+                            Text(if(players.size>=2)"$rounds rounds • "+if(fixed==null)"$turns hiding turn"+if(turns==1)" each" else "s each" else "one hider" else "Add players to begin",fontSize=12.sp,color=Muted)
+                            CompactChoice("Hider",listOf("Take turns")+players.map{it.name},(players.indexOfFirst{it.id==fixed}+1).coerceAtLeast(0)){fixed=players.getOrNull(it-1)?.id;store.saveSetup(turns,fixed)}
+                        }}
+                        Primary("Start game",enabled=players.size>=2,onClick={startMatch()})
+                        TextButton(onClick={go("history")},modifier=Modifier.fillMaxWidth()){Text("Game history")}
+                    }
+                    "players"->{
+                        Header("Players","Done",{go("home")})
+                        Text("Tap a player to edit",color=Muted,fontSize=13.sp)
+                        if(players.isEmpty())Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){Text("Who's playing?",fontSize=24.sp,color=Muted)}
+                        else PlayerGrid(players,Modifier.weight(1f),onTap={p->editing=p.id;go("edit")})
+                        Primary("Add player",enabled=players.size<12){newId=UUID.randomUUID().toString();editing=null;go("edit")}
+                        if(players.size>=12)Text("12 players maximum",color=Muted,fontSize=12.sp)
+                    }
+                    "edit"->{
+                        val original=players.firstOrNull{it.id==editing}
+                        PlayerEditor(original,newId,onCancel={go("players")},onSave={p->
+                            val list=if(original==null)players+p else players.map{if(it.id==p.id)p else it}
+                            setRoster(list);go("players")
+                        },onRemove=if(original==null)null else { {confirm="remove"} })
+                    }
+                    "settings"->{
+                        Header("Settings","Done",{go("home")})
+                        Surface(shape=Shape,color=Panel){Column(Modifier.padding(12.dp)){
+                            SettingLink("Clue timing", "${config.interval}s · "+cadenceName(config.cadence)){go("timing")}
+                            HorizontalDivider(color=Color.White.copy(alpha=.08f))
+                            SettingLink("Clue sound",if(config.tone==Tone.LOCATOR)"Locator pulse" else toneName(config.tone)){go("sound")}
+                            HorizontalDivider(color=Color.White.copy(alpha=.08f))
+                            CompactChoice("Screen",listOf("Allow screen off","Awake","Dim & awake"),config.screen.ordinal){update(config.copy(screen=ScreenMode.entries[it]))}
+                        }}
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick={confirm="reset"},modifier=Modifier.fillMaxWidth()){Text("Restore defaults")}
+                    }
+                    "timing"->{
+                        Header("Clue timing","Done",{go("settings")})
+                        Surface(shape=Shape,color=Panel){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                            Stepper("Clue interval",config.interval,5,300,5,"s"){update(config.copy(interval=it))}
+                            Stepper("Time to hide",config.delay,0,300,5,"s"){update(config.copy(delay=it))}
+                            CompactChoice("Clues",listOf("Stay steady","Get closer together","Get farther apart"),config.cadence.ordinal){update(config.copy(cadence=Cadence.entries[it]))}
+                            Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text("Surprise timing",Modifier.weight(1f));Switch(config.jitter,{update(config.copy(jitter=it))})}
+                        }}
+                        Spacer(Modifier.weight(1f))
+                    }
+                    "sound"->{
+                        Header("Clue sound","Done",{go("settings")})
+                        Surface(shape=Shape,color=Panel){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            CompactChoice("Sound",Tone.entries.map{toneName(it)},config.tone.ordinal){stopPreview();update(config.copy(tone=Tone.entries[it]))}
+                            if(config.tone==Tone.LOCATOR){
+                                Text("Easy to locate",fontSize=14.sp,color=Muted)
+                                Slider(config.difficulty.toFloat(),{stopPreview();update(config.copy(difficulty=it.roundToInt()))},valueRange=0f..100f)
+                                Text("Hard to locate",fontSize=14.sp,color=Muted,modifier=Modifier.align(Alignment.End))
+                            }
+                            Stepper("Volume",config.volume,0,100,5,"%"){stopPreview();update(config.copy(volume=it))}
+                        }}
+                        if(previewError)Text("Sound could not play. Check audio output.",color=Gold)
+                        Primary(if(preview==null)"Test sound" else "Stop sound",enabled=config.volume>0){testSound()}
+                        TextButton(onClick={go("advanced")},modifier=Modifier.fillMaxWidth()){Text("Advanced sound tuning")}
+                        Spacer(Modifier.weight(1f))
+                        Text("Keep clues at a comfortable volume.",fontSize=12.sp,color=Muted)
+                    }
+                    "advanced"->{
+                        Header("Sound Lab","Done",{go("sound")})
+                        Surface(shape=Shape,color=Panel){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                            if(config.tone==Tone.SINE||config.tone==Tone.PULSE)Stepper("Pitch",config.hz,200,8000,100,"Hz"){stopPreview();update(config.copy(hz=it))}
+                            Stepper("Pulses",config.count,1,10,1,""){stopPreview();update(config.copy(count=it))}
+                            Stepper("Length",config.duration,100,3000,50,"ms"){stopPreview();update(config.copy(duration=it))}
+                            Stepper("Gap",config.gap,100,2000,50,"ms"){stopPreview();update(config.copy(gap=it))}
+                            Text("Clue length: ${config.burstMs()/1000.0}s",fontSize=13.sp,color=Muted)
+                        }}
+                        if(config.burstMs()>=config.interval*1000)Text("Long clues extend the interval.",color=Gold,fontSize=13.sp)
+                        Primary(if(preview==null)"Test sound" else "Stop sound",enabled=config.volume>0){testSound()}
+                        Spacer(Modifier.weight(1f))
+                    }
+                    "match"->{
+                        val m=match
+                        if(m==null){Header("Hide & Beep","Home",{go("home")});Spacer(Modifier.weight(1f))}
+                        else if(m.complete){
+                            Header("Game complete!","Home",{endMatch()})
+                            val rank=m.standings();val top=rank.first()
+                            val winners=rank.filter{it.finds==top.finds&&it.best==top.best}
+                            Column(Modifier.fillMaxWidth().weight(0.9f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                                Text("🏆",fontSize=38.sp)
+                                if(top.finds==0)Text("Good game!",fontSize=26.sp,fontWeight=FontWeight.Bold)
+                                else if(winners.size>1)Text("It's a tie!",fontSize=26.sp,fontWeight=FontWeight.Bold)
+                                else {Avatar(top.player,64.dp);Text("${top.player.name} wins!",fontSize=26.sp,fontWeight=FontWeight.ExtraBold,color=Gold,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                            }
+                            Leaderboard(rank,Modifier.weight(2f))
+                            Primary("Play again"){store.clearActive();match=null;screen="home"}
+                        }else if(m.awaitingNext){
+                            val last=m.results.last();val winner=m.players.firstOrNull{it.id==last.finder}
+                            Header("Round ${m.results.size} of ${m.total}","",{})
+                            RoundProgress(m.results.size,m.total)
+                            Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                                if(winner!=null){Avatar(winner,70.dp);Text("${winner.name} found it!",fontSize=26.sp,fontWeight=FontWeight.ExtraBold,color=Mint,maxLines=1,overflow=TextOverflow.Ellipsis);Text("${clock(last.millis)}  •  +1 point",color=Gold,fontSize=18.sp)}
+                                else Text("Round skipped",fontSize=25.sp,fontWeight=FontWeight.Bold)
+                            }
+                            Leaderboard(m.standings(),Modifier.weight(1.5f))
+                            Primary("Next round"){val next=m.next();store.save(next);match=next;notice=null}
+                            TextButton(onClick={confirm="end"},modifier=Modifier.fillMaxWidth()){Text("End game")}
+                        }else if(state.running&&state.roundToken==m.token){
+                            Row(Modifier.fillMaxWidth().heightIn(min=42.dp),verticalAlignment=Alignment.CenterVertically){
+                                Text("Round ${m.number} of ${m.total}",fontWeight=FontWeight.Bold,color=if(dim)Muted else Color.White,modifier=Modifier.weight(1f))
+                                Box{
+                                    TextButton(onClick={menu=true}){Text("⋯",fontSize=26.sp)}
+                                    DropdownMenu(menu,{menu=false}){
+                                        DropdownMenuItem(text={Text(if(state.paused)"Resume" else "Pause")},onClick={menu=false;act(GameService.PAUSE)})
+                                        DropdownMenuItem(text={Text("Play clue now")},enabled=!state.hiding&&!state.paused,onClick={menu=false;act(GameService.NOW)})
+                                        DropdownMenuItem(text={Text("Restart round")},onClick={menu=false;confirm="restart"})
+                                        DropdownMenuItem(text={Text("End game")},onClick={menu=false;confirm="end"})
                                     }
-                                },confirmButton={TextButton(onClick={rosterOpen=false}){Text("Done")}})
-                                TextButton(onClick={scores=Scores(this@MainActivity).load();board=true}){Text("Scoreboard")}
-                                Card(colors=CardDefaults.cardColors(containerColor=Panel)){Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                                    Range("Time between clues",c.interval,5,300,5,"sec"){update(c.copy(interval=it))}
-                                    Range("Hiding delay",c.delay,0,300,5,"sec"){update(c.copy(delay=it))}
-                                    Choice("Screen",listOf("Allow screen off","Awake","Dim & awake"),c.screen.ordinal){update(c.copy(screen=ScreenMode.entries[it]))}
-                                }}
-                                if(previewError)Text("Unable to preview sound. Check audio output.",color=Color(0xFFFFBA85))
-                                if(c.volume==0)Text("Sound volume is zero.",color=Color(0xFFFFBA85))
-                                if(c.burstMs()>=c.interval*1000)Text("Long sound pattern extends the clue interval.",color=Color(0xFFFFBA85))
-                                OutlinedButton(onClick={if(preview==null)previewTone() else stopPreview()},modifier=Modifier.fillMaxWidth()){Text(if(preview==null)"Test sound" else "Stop preview")}
-                                Button(onClick={
-                                    stopPreview()
-                                    if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)
-                                    val name=player.trim().ifBlank{"Player"}
-                                    if(name !in roster){roster=roster+name;Roster(this@MainActivity).save(roster)}
-                                    GameService.action(this@MainActivity,GameService.START,name)
-                                },enabled=c.volume>0,modifier=Modifier.fillMaxWidth().height(60.dp),shape=RoundedCornerShape(20.dp)){Text("Start game",fontSize=18.sp)}
-                            }else{
-                                Button(onClick={GameService.action(this@MainActivity,GameService.FOUND)},enabled=!s.hiding&&!s.paused,modifier=Modifier.fillMaxWidth().height(72.dp)){Text("FOUND IT!",fontSize=22.sp)}
-                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                                    OutlinedButton(onClick={GameService.action(this@MainActivity,GameService.PAUSE)},modifier=Modifier.weight(1f)){Text(if(s.paused)"Resume" else "Pause")}
-                                    OutlinedButton(onClick={GameService.action(this@MainActivity,GameService.NOW)},enabled=!s.paused&&!s.hiding,modifier=Modifier.weight(1f)){Text("Beep now")}
                                 }
-                                if(c.screen!=ScreenMode.SLEEP)TextButton(onClick={dark=true},modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Dark screen")}
-                                Button(onClick={confirmEnd=true},modifier=Modifier.fillMaxWidth().height(60.dp)){Text("End game")}
-                                if(confirmEnd)AlertDialog(onDismissRequest={confirmEnd=false},title={Text("End this hunt?")},text={Text("This hunt will not be scored.")},confirmButton={TextButton(onClick={confirmEnd=false;GameService.action(this@MainActivity,GameService.STOP)}){Text("End hunt")}},dismissButton={TextButton(onClick={confirmEnd=false}){Text("Keep playing")}})
                             }
+                            RoundProgress(m.results.size,m.total)
+                            if(state.hiding){
+                                Column(Modifier.weight(1f).fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                                    Avatar(m.hider,90.dp)
+                                    Text(if(state.paused)"Paused" else "Hide it, ${m.hider.name}!",fontSize=27.sp,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center)
+                                    val ms=if(state.paused)state.remaining else (state.next-now).coerceAtLeast(0)
+                                    Text(((ms+999)/1000).toString(),fontSize=72.sp,fontWeight=FontWeight.ExtraBold,color=Mint)
+                                    Text("Searchers, close your eyes!",color=Muted)
+                                }
+                            }else{
+                                Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
+                                    Text(if(state.paused)"Paused" else "Who found it?",fontSize=26.sp,fontWeight=FontWeight.ExtraBold,color=if(dim)Color(0xFFB8D2C7) else Color.White)
+                                    Text(clock(state.elapsed(now)),fontSize=35.sp,fontWeight=FontWeight.Medium,color=if(dim)Color(0xFF8BB3A1) else Mint)
+                                    Text("Tap your face",color=Muted,fontSize=14.sp)
+                                }
+                                PlayerGrid(m.finders,Modifier.weight(1f),dim=dim,enabled=!state.paused,onTap={p->act(GameService.FOUND,p.id)})
+                                if(state.paused)Primary("Resume"){act(GameService.PAUSE)}
+                                else Text("Hiding: ${m.hider.name}",fontSize=12.sp,color=Muted,modifier=Modifier.align(Alignment.CenterHorizontally))
+                            }
+                        }else{
+                            Header("Round ${m.number} of ${m.total}","End",{confirm="end"})
+                            RoundProgress(m.results.size,m.total)
+                            Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                                Avatar(m.hider,104.dp)
+                                Text("${m.hider.name} hides!",fontSize=30.sp,fontWeight=FontWeight.ExtraBold,color=Gold,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                Text("Everyone else searches.",color=Muted)
+                            }
+                            Text("Searchers",fontSize=16.sp,fontWeight=FontWeight.Bold)
+                            PlayerGrid(m.finders,Modifier.weight(1f),compact=true)
+                            notice?.let{Text(it,color=Gold,fontSize=13.sp)}
+                            val audio=getSystemService(AUDIO_SERVICE) as AudioManager
+                            if(config.volume==0||audio.getStreamVolume(AudioManager.STREAM_MUSIC)==0)Text("Check media volume before hiding.",color=Gold,fontSize=13.sp)
+                            Primary("Start hiding",enabled=config.volume>0){notice=null;act(GameService.START)}
+                            TextButton(onClick={confirm="skip"},modifier=Modifier.fillMaxWidth()){Text("Skip round")}
                         }
                     }
+                    "history"->{
+                        Header("Game history","Done",{go("home")})
+                        val history=remember(screen){store.history()}
+                        var page by rememberSaveable{mutableIntStateOf(0)}
+                        if(history.isEmpty())Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){Text("Your completed games will appear here.",color=Muted,textAlign=TextAlign.Center)}
+                        else{
+                            history.drop(page*5).take(5).forEach{m->
+                                val first=m.standings().first()
+                                Surface(shape=Shape,color=Panel,modifier=Modifier.fillMaxWidth().weight(1f).clickable(role=Role.Button){selectedHistory=m;go("historyDetail")}){
+                                    Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Avatar(first.player,42.dp);Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(if(first.finds==0)"Game complete" else "${first.player.name} • ${first.finds} finds",fontWeight=FontWeight.Bold);Text("${m.total} rounds · ${m.players.size} players",color=Muted,fontSize=12.sp)};Text("›",color=Mint)}
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){TextButton(onClick={page--},enabled=page>0){Text("Previous")};TextButton(onClick={page++},enabled=(page+1)*5<history.size){Text("Next")}}
+                        }
+                    }
+                    "historyDetail"->{
+                        Header("Game results","Back",{go("history")})
+                        val m=selectedHistory
+                        if(m!=null){Text("${m.total} rounds",color=Muted);Leaderboard(m.standings(),Modifier.weight(1f))}
+                        else Primary("Back to history"){go("history")}
+                    }
+                }
+            }
+        }
+        val request=confirm
+        if(request!=null){
+            val title=when(request){"remove"->"Remove player?";"skip"->"Skip this round?";"restart"->"Restart round?";"reset"->"Restore settings?";else->"End this game?"}
+            AlertDialog(onDismissRequest={confirm=null},title={Text(title)},text={Text(when(request){"remove"->"Past games will keep this player's results.";"skip"->"No one gets a point.";"restart"->"This hunt will start over.";"reset"->"Sound and timing return to defaults.";else->"Unfinished game results will not be saved to history."})},
+                confirmButton={TextButton(onClick={
+                    confirm=null
+                    when(request){
+                        "remove"->{setRoster(players.filter{it.id!=editing});go("players")}
+                        "reset"->{update(Config());go("settings")}
+                        "restart"->act(GameService.STOP)
+                        "skip"->{val m=match;if(m!=null&&!state.running){match=store.record(m.token,null,0)}}
+                        else->endMatch()
+                    }
+                }){Text("Confirm")}},dismissButton={TextButton(onClick={confirm=null}){Text("Cancel")}})
+        }
+    }
+}
+@Composable private fun Header(title:String,action:String,onAction:()->Unit){
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(title,fontSize=24.sp,fontWeight=FontWeight.ExtraBold,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+        if(action.isNotEmpty())TextButton(onClick=onAction){Text(action)}
+    }
+}
+@Composable private fun Primary(label:String,enabled:Boolean=true,onClick:()->Unit){
+    Button(onClick=onClick,enabled=enabled,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=Shape){
+        Text(label,fontSize=17.sp,fontWeight=FontWeight.Bold)
+    }
+}
+@Composable private fun SettingLink(label:String,value:String,onClick:()->Unit){
+    Row(Modifier.fillMaxWidth().heightIn(min=54.dp).clickable(role=Role.Button,onClick=onClick),verticalAlignment=Alignment.CenterVertically){
+        Text(label,Modifier.weight(1f));Text(value,color=Mint,fontSize=13.sp);Text("  ›",color=Muted,fontSize=20.sp)
+    }
+}
+@Composable private fun CompactChoice(label:String,options:List<String>,selected:Int,onChange:(Int)->Unit){
+    var open by remember{mutableStateOf(false)}
+    Row(Modifier.fillMaxWidth().heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(label,Modifier.weight(1f),fontSize=14.sp)
+        Box{TextButton(onClick={open=true}){Text((options.getOrNull(selected)?:"Choose")+" ▾",fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+            DropdownMenu(open,{open=false}){options.forEachIndexed{i,x->DropdownMenuItem(text={Text(x)},onClick={open=false;onChange(i)})}}
+        }
+    }
+}
+@Composable private fun Stepper(label:String,value:Int,min:Int,max:Int,step:Int,unit:String,onChange:(Int)->Unit){
+    Row(Modifier.fillMaxWidth().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(label,Modifier.weight(1f),fontSize=14.sp)
+        OutlinedButton(onClick={onChange((value-step).coerceAtLeast(min))},enabled=value>min,contentPadding=PaddingValues(0.dp),modifier=Modifier.size(44.dp)){Text("−",fontSize=20.sp)}
+        Text("$value$unit",modifier=Modifier.width(76.dp),textAlign=TextAlign.Center,color=Mint,fontWeight=FontWeight.Bold,fontSize=13.sp)
+        OutlinedButton(onClick={onChange((value+step).coerceAtMost(max))},enabled=value<max,contentPadding=PaddingValues(0.dp),modifier=Modifier.size(44.dp)){Text("+",fontSize=20.sp)}
+    }
+}
+@Composable private fun RadarMark(modifier:Modifier){
+    Canvas(modifier){val r=size.minDimension/2;val c=center
+        for(f in listOf(.33f,.64f,.94f))drawCircle(Mint.copy(alpha=.35f),r*f,c,style=androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+        drawArc(Mint.copy(alpha=.15f),-90f,72f,true,Offset(c.x-r*.94f,c.y-r*.94f),androidx.compose.ui.geometry.Size(r*1.88f,r*1.88f))
+        drawLine(Mint,c,Offset(c.x+r*.67f,c.y-r*.67f),3.dp.toPx())
+        drawCircle(Mint,r*.075f,c);drawCircle(Gold,r*.07f,Offset(c.x+r*.45f,c.y+r*.30f))
+    }
+}
+@Composable private fun Avatar(p:Player,diameter:Dp,dim:Boolean=false){
+    val context=LocalContext.current
+    val photo=remember(p.photo){p.photo?.let{BitmapFactory.decodeFile(File(context.filesDir,it).path)}}
+    Box(Modifier.size(diameter).clip(CircleShape).background(Palette[Math.floorMod(p.avatar,Palette.size)].copy(alpha=if(dim).65f else 1f)),contentAlignment=Alignment.Center){
+        if(photo!=null)Image(photo.asImageBitmap(),contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+        else Text(Animals[Math.floorMod(p.avatar,Animals.size)],fontSize=(diameter.value*.53f).sp)
+    }
+}
+@Composable private fun PlayerGrid(players:List<Player>,modifier:Modifier=Modifier,compact:Boolean=false,dim:Boolean=false,enabled:Boolean=true,onTap:((Player)->Unit)?=null){
+    BoxWithConstraints(modifier.fillMaxWidth()){
+        val cols=when{players.size<=1->1;players.size<=4->2;players.size<=9->3;else->4}
+        val rows=((players.size+cols-1)/cols).coerceAtLeast(1)
+        val diameter=min(if(compact)54f else 88f,min((maxWidth.value/cols-18f),(maxHeight.value/rows-33f))).coerceAtLeast(28f).dp
+        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            players.chunked(cols).forEach{group->
+                Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    group.forEach{p->
+                        val tile=Modifier.weight(1f).fillMaxHeight().clip(Shape).background(if(dim)Color(0xFF0D1716) else Panel)
+                        Column(if(onTap==null)tile else tile.clickable(enabled=enabled,role=Role.Button){onTap(p)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                            Avatar(p,diameter,dim)
+                            Text(p.name,color=if(dim)Color(0xFFC7DBD2) else Color.White,fontSize=if(compact||players.size>6)12.sp else 16.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(horizontal=4.dp,vertical=2.dp))
+                        }
+                    }
+                    repeat(cols-group.size){Spacer(Modifier.weight(1f))}
                 }
             }
         }
     }
 }
-@Composable private fun Range(label:String,value:Int,min:Int,max:Int,step:Int,unit:String,onChange:(Int)->Unit){
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label);Text("$value $unit",color=Mint)}
-    Slider(value=value.toFloat(),onValueChange={onChange((min+((it-min)/step).roundToInt()*step).coerceIn(min,max))},valueRange=min.toFloat()..max.toFloat())
+@Composable private fun RoundProgress(done:Int,total:Int){
+    LinearProgressIndicator(progress={done.toFloat()/total.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),color=Mint,trackColor=Panel)
 }
-@Composable private fun Choice(label:String,options:List<String>,selected:Int,onChange:(Int)->Unit){
-    var expanded by remember{mutableStateOf(false)}
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-        Text(label)
-        Box{TextButton(onClick={expanded=true}){Text(options[selected]+"  ▾")}
-            DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){options.forEachIndexed{i,v->DropdownMenuItem(text={Text(v)},onClick={expanded=false;onChange(i)})}}
+@Composable private fun Leaderboard(rank:List<Standing>,modifier:Modifier){
+    BoxWithConstraints(modifier.fillMaxWidth()){
+        val columns=if(rank.size>6)2 else 1
+        val rows=((rank.size+columns-1)/columns).coerceAtLeast(1)
+        val avatar=(maxHeight.value/rows-10).coerceIn(20f,36f).dp
+        Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            rank.chunked(columns).forEachIndexed{row,group->Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                group.forEachIndexed{col,x->
+                    Row(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Panel).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                        Text((row*columns+col+1).toString(),color=Muted,fontSize=12.sp);Avatar(x.player,avatar)
+                        Column(Modifier.weight(1f)){Text(x.player.name,fontSize=13.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis);x.best?.let{if(avatar>=28.dp)Text(clock(it),fontSize=10.sp,color=Muted,maxLines=1)}}
+                        Text("${x.finds}",color=Mint,fontSize=17.sp,fontWeight=FontWeight.Bold)
+                    }
+                }
+                repeat(columns-group.size){Spacer(Modifier.weight(1f))}
+            }}
         }
     }
 }
-
-private fun formatTime(ms:Long):String {val seconds=ms/1000;return "%02d:%02d.%01d".format(seconds/60,seconds%60,(ms%1000)/100)}
+@Composable private fun ColumnScope.PlayerEditor(original:Player?,newId:String,onCancel:()->Unit,onSave:(Player)->Unit,onRemove:(()->Unit)?){
+    val context=LocalContext.current
+    val id=original?.id?:newId
+    var name by rememberSaveable(id){mutableStateOf(original?.name?:"")}
+    var avatar by rememberSaveable(id){mutableIntStateOf(original?.avatar?:0)}
+    var photo by rememberSaveable(id){mutableStateOf(original?.photo)}
+    var source by remember{mutableStateOf<Bitmap?>(null)}
+    var error by remember{mutableStateOf<String?>(null)}
+    var cameraPath by rememberSaveable{mutableStateOf<String?>(null)}
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){uri->
+        if(uri!=null){source=runCatching{decodePhoto(context,uri)}.getOrNull();if(source==null)error="Could not open this photo."}
+    }
+    val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){ok->
+        val file=cameraPath?.let{File(it)}
+        if(ok&&file!=null){source=runCatching{decodePhoto(context,Uri.fromFile(file))}.getOrNull();if(source==null)error="Could not open camera photo."}
+        file?.delete();cameraPath=null
+    }
+    val bitmap=source
+    if(bitmap!=null){
+        Header("Fit your photo","Cancel",{source=null})
+        Text("Pinch to zoom · drag to move",color=Muted,fontSize=13.sp)
+        CropEditor(bitmap,Modifier.weight(1f),onSave={cropped->
+            val path="avatars/${UUID.randomUUID()}.jpg"
+            try{val file=File(context.filesDir,path);file.parentFile?.mkdirs();file.outputStream().use{check(cropped.compress(Bitmap.CompressFormat.JPEG,93,it))};photo=path;source=null;error=null}
+            catch(e:Exception){error="Could not save photo."}
+        })
+        error?.let{Text(it,color=Gold)}
+    }else{
+        Header(if(original==null)"New player" else "Edit player","Cancel",onCancel)
+        OutlinedTextField(name,{name=it.take(30)},label={Text("Name")},singleLine=true,modifier=Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth().weight(.75f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+            Avatar(Player(id,name,avatar,photo),76.dp)
+            Column(Modifier.padding(start=8.dp)){
+                TextButton(onClick={picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}){Text("Choose photo")}
+                TextButton(onClick={
+                    try{val dir=File(context.cacheDir,"camera").apply{mkdirs()};val file=File.createTempFile("avatar",".jpg",dir);cameraPath=file.path;camera.launch(FileProvider.getUriForFile(context,context.packageName+".files",file))}
+                    catch(e:Exception){error="Camera unavailable."}
+                }){Text("Take photo")}
+            }
+        }
+        Text("Or choose an avatar",fontSize=13.sp,color=Muted)
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Animals.chunked(4).forEachIndexed{r,group->Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                group.forEachIndexed{c,emoji->val index=r*4+c
+                    Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(if(photo==null&&avatar==index)Palette[index%Palette.size] else Panel)
+                        .clickable(role=Role.Button){avatar=index;photo=null},contentAlignment=Alignment.Center){Text(emoji,fontSize=25.sp)}
+                }
+            }}
+        }
+        error?.let{Text(it,color=Gold,fontSize=12.sp)}
+        Primary("Save player",enabled=name.isNotBlank()){onSave(Player(id,name.trim(),avatar,photo))}
+        if(onRemove!=null)TextButton(onClick=onRemove,modifier=Modifier.fillMaxWidth()){Text("Remove player",color=Gold)}
+    }
+}
+private fun decodePhoto(context:Context,uri:Uri):Bitmap{
+    if(Build.VERSION.SDK_INT>=28){
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,uri)){decoder,info,_->
+            val ratio=(max(info.size.width,info.size.height)/1600f).coerceAtLeast(1f)
+            decoder.setTargetSize((info.size.width/ratio).roundToInt().coerceAtLeast(1),(info.size.height/ratio).roundToInt().coerceAtLeast(1))
+            decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+    }
+    val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+    context.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,bounds)}
+    var sample=1;while(max(bounds.outWidth,bounds.outHeight)/sample>1600)sample*=2
+    return requireNotNull(context.contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply{inSampleSize=sample})})
+}
+@Composable private fun ColumnScope.CropEditor(bitmap:Bitmap,modifier:Modifier,onSave:(Bitmap)->Unit){
+    var zoom by remember(bitmap){mutableFloatStateOf(1f)}
+    var centerX by remember(bitmap){mutableFloatStateOf(bitmap.width/2f)}
+    var centerY by remember(bitmap){mutableFloatStateOf(bitmap.height/2f)}
+    val base=min(bitmap.width,bitmap.height).toFloat()
+    fun side()=(base/zoom).roundToInt().coerceAtLeast(1)
+    fun clamp(){val half=side()/2f;centerX=centerX.coerceIn(half,bitmap.width-half);centerY=centerY.coerceIn(half,bitmap.height-half)}
+    fun left()=(centerX-side()/2f).roundToInt().coerceIn(0,bitmap.width-side())
+    fun top()=(centerY-side()/2f).roundToInt().coerceIn(0,bitmap.height-side())
+    val image=remember(bitmap){bitmap.asImageBitmap()}
+    BoxWithConstraints(modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
+        val diameter=min(maxWidth.value,maxHeight.value).coerceAtLeast(1f).dp
+        Canvas(Modifier.size(diameter).clip(CircleShape).background(Panel).pointerInput(bitmap){
+            detectTransformGestures{_,pan,scale,_->
+                zoom=(zoom*scale).coerceIn(1f,6f)
+                centerX-=pan.x*side()/size.width.coerceAtLeast(1)
+                centerY-=pan.y*side()/size.height.coerceAtLeast(1);clamp()
+            }
+        }){
+            drawImage(image,srcOffset=IntOffset(left(),top()),srcSize=IntSize(side(),side()),dstSize=IntSize(size.width.roundToInt().coerceAtLeast(1),size.height.roundToInt().coerceAtLeast(1)))
+        }
+    }
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Zoom",fontSize=13.sp);Slider(zoom,{zoom=it;clamp()},modifier=Modifier.weight(1f),valueRange=1f..6f)}
+    Primary("Use photo"){val square=Bitmap.createBitmap(bitmap,left(),top(),side(),side());onSave(Bitmap.createScaledBitmap(square,384,384,true))}
+}
+private fun cadenceName(c:Cadence)=when(c){Cadence.CONSTANT->"Steady";Cadence.INCREASING->"More frequent";Cadence.DECREASING->"Less frequent"}
+private fun toneName(t:Tone)=when(t){Tone.LOCATOR->"Locator pulse";Tone.SINE->"Classic beep";Tone.CHIRP->"Chirp";Tone.PULSE->"Electronic pulse";Tone.NOISE->"Noise"}
+private fun clock(ms:Long):String{val sec=ms/1000;return "%02d:%02d.%01d".format(sec/60,sec%60,(ms%1000)/100)}

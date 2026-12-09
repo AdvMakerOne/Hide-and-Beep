@@ -5,72 +5,86 @@ import kotlin.math.*
 import kotlin.random.Random
 
 enum class Cadence { CONSTANT, INCREASING, DECREASING }
-enum class Tone { SINE, CHIRP, PULSE, NOISE }
+enum class Tone { SINE, CHIRP, PULSE, NOISE, LOCATOR }
 enum class ScreenMode { SLEEP, AWAKE, DARK }
-data class Config(val interval:Int=30, val delay:Int=60, val hz:Int=3000, val count:Int=2,
-    val duration:Int=300, val gap:Int=250, val volume:Int=40, val tone:Tone=Tone.SINE,
-    val screen:ScreenMode=ScreenMode.DARK, val jitter:Boolean=true, val cadence:Cadence=Cadence.INCREASING) {
-    fun checked()=copy(interval=interval.coerceIn(5,300),delay=delay.coerceIn(0,300),
-        hz=hz.coerceIn(200,8000),count=count.coerceIn(1,10),duration=duration.coerceIn(100,3000),
-        gap=gap.coerceIn(100,2000),volume=volume.coerceIn(0,100))
+data class Config(val interval:Int=20,val delay:Int=15,val hz:Int=1700,val count:Int=3,val duration:Int=350,val gap:Int=200,
+    val volume:Int=40,val tone:Tone=Tone.LOCATOR,val screen:ScreenMode=ScreenMode.DARK,val jitter:Boolean=true,
+    val cadence:Cadence=Cadence.INCREASING,val difficulty:Int=0){
+    fun checked()=copy(interval=interval.coerceIn(5,300),delay=delay.coerceIn(0,300),hz=hz.coerceIn(200,8000),
+        count=count.coerceIn(1,10),duration=duration.coerceIn(100,3000),gap=gap.coerceIn(100,2000),volume=volume.coerceIn(0,100),difficulty=difficulty.coerceIn(0,100))
     fun burstMs()=count*duration+(count-1)*gap
     fun periodMs()=max(interval*1000L,burstMs()+100L)
 }
-class Settings(context:Context) {
+class Settings(context:Context){
     private val p=context.getSharedPreferences("config",Context.MODE_PRIVATE)
-    fun load()=Config(p.getInt("interval",30),p.getInt("delay",60),p.getInt("hz",3000),p.getInt("count",2),
-        p.getInt("duration",300),p.getInt("gap",250),p.getInt("volume",40),
-        runCatching{Tone.valueOf(p.getString("tone","SINE")!!)}.getOrDefault(Tone.SINE),
-        runCatching{ScreenMode.valueOf(p.getString("screen","DARK")!!)}.getOrDefault(ScreenMode.DARK),
-        p.getBoolean("jitter",true), runCatching{Cadence.valueOf(p.getString("cadence","INCREASING")!!)}.getOrDefault(Cadence.INCREASING)).checked()
-    fun save(c:Config){p.edit().putInt("interval",c.interval).putInt("delay",c.delay).putInt("hz",c.hz)
+    fun load():Config{
+        val old=!p.getBoolean("v2",false)
+        val c=Config(p.getInt("interval",20),p.getInt("delay",15),p.getInt("hz",1700),
+            if(old)3 else p.getInt("count",3),if(old)350 else p.getInt("duration",350),if(old)200 else p.getInt("gap",200),
+            p.getInt("volume",40),if(old)Tone.LOCATOR else runCatching{Tone.valueOf(p.getString("tone","LOCATOR")!!)}.getOrDefault(Tone.LOCATOR),
+            if(old)ScreenMode.DARK else runCatching{ScreenMode.valueOf(p.getString("screen","DARK")!!)}.getOrDefault(ScreenMode.DARK),
+            if(old)true else p.getBoolean("jitter",true),runCatching{Cadence.valueOf(p.getString("cadence","INCREASING")!!)}.getOrDefault(Cadence.INCREASING),p.getInt("difficulty",0)).checked()
+        if(old)save(c)
+        return c
+    }
+    fun save(c:Config){p.edit().putBoolean("v2",true).putInt("interval",c.interval).putInt("delay",c.delay).putInt("hz",c.hz)
         .putInt("count",c.count).putInt("duration",c.duration).putInt("gap",c.gap).putInt("volume",c.volume)
-        .putString("tone",c.tone.name).putString("screen",c.screen.name).putBoolean("jitter",c.jitter).putString("cadence",c.cadence.name).apply()}
+        .putString("tone",c.tone.name).putString("screen",c.screen.name).putBoolean("jitter",c.jitter)
+        .putString("cadence",c.cadence.name).putInt("difficulty",c.difficulty).apply()}
 }
-object Synthesis {
+object Synthesis{
     const val RATE=44100
-    fun samples(raw:Config):ShortArray {
-        val c=raw.checked()
-        val n=c.duration*RATE/1000; val gap=c.gap*RATE/1000
+    // Butterworth biquads; cascaded high/low pass create a useful speech-range broadband transient.
+    private class Filter(hz:Double,high:Boolean){
+        private val w=2*PI*hz/RATE;private val cosw=cos(w);private val alpha=sin(w)/(2*sqrt(0.5));private val a0=1+alpha
+        private val b0=(if(high)(1+cosw)/2 else (1-cosw)/2)/a0
+        private val b1=(if(high)-1-cosw else 1-cosw)/a0
+        private val b2=b0;private val a1=-2*cosw/a0;private val a2=(1-alpha)/a0
+        private var z1=0.0;private var z2=0.0
+        fun step(x:Double):Double{val y=b0*x+z1;z1=b1*x-a1*y+z2;z2=b2*x-a2*y;return y}
+    }
+    fun samples(raw:Config,random:Random=Random.Default):ShortArray{
+        val c=raw.checked();val n=c.duration*RATE/1000;val gap=c.gap*RATE/1000
         val out=ShortArray(c.count*n+(c.count-1)*gap)
-        val fade=(RATE*0.012).toInt()
-        for(b in 0 until c.count) for(i in 0 until n){
-            val t=i.toDouble()/RATE
-            val phase=2*PI*c.hz*t
-            val wave=when(c.tone){
-                Tone.SINE->sin(phase)
-                Tone.CHIRP->sin(phase*(0.75+0.25*i.toDouble()/n))
-                Tone.PULSE->sin(phase)*(0.55+0.45*sin(2*PI*12*t))
-                Tone.NOISE->Random.nextDouble(-1.0,1.0)
+        val attack=(RATE*0.005).toInt();val release=(RATE*0.020).toInt()
+        val width=1-c.difficulty/100.0
+        val low=1700.0*(700.0/1700).pow(width);val high=1700.0*(6000.0/1700).pow(width)
+        for(b in 0 until c.count){
+            val hp=Filter(low.coerceAtMost(1650.0),true);val lp=Filter(high.coerceAtLeast(1750.0),false)
+            val rawPulse=DoubleArray(n)
+            for(i in 0 until n){
+                val t=i.toDouble()/RATE;val phase=2*PI*c.hz*t
+                val wave=when(c.tone){
+                    Tone.SINE->sin(phase)
+                    Tone.CHIRP->sin(2*PI*(700*t+0.5*(5300.0/(n.toDouble()/RATE))*t*t))
+                    Tone.PULSE->sin(phase)*(0.55+0.45*sin(2*PI*12*t))
+                    Tone.NOISE->random.nextDouble(-1.0,1.0)
+                    Tone.LOCATOR->{
+                        val noise=lp.step(hp.step(random.nextDouble(-1.0,1.0)))
+                        val tonal=sin(2*PI*1700*t)
+                        if(c.difficulty>=90)tonal else noise*(1-c.difficulty/120.0)+tonal*(c.difficulty/120.0)
+                    }
+                }
+                val env=min(1.0,min(i.toDouble()/attack,(n-1-i).toDouble()/release))
+                rawPulse[i]=wave*env
             }
-            val env=min(1.0,min(i.toDouble()/fade,(n-1-i).toDouble()/fade))
-            out[b*(n+gap)+i]=(wave*env*Short.MAX_VALUE*0.65*c.volume/100).toInt().toShort()
+            val rms=sqrt(rawPulse.sumOf{it*it}/n).coerceAtLeast(0.0001)
+            val peak=rawPulse.maxOf{abs(it)}.coerceAtLeast(0.0001)
+            val gain=min(0.30/rms,0.85/peak)*c.volume/100.0
+            for(i in 0 until n)out[b*(n+gap)+i]=(rawPulse[i]*gain*Short.MAX_VALUE).toInt().toShort()
         }
         return out
     }
 }
-
-object ClueTiming {
-    fun nextMs(c:Config, elapsedMs:Long, random:Double):Long {
+object ClueTiming{
+    fun nextMs(c:Config,elapsedMs:Long,random:Double):Long{
         val progress=(elapsedMs.coerceAtLeast(0)/240000.0).coerceIn(0.0,1.0)
         val factor=when(c.cadence){Cadence.CONSTANT->1.0;Cadence.INCREASING->1.0-0.67*progress;Cadence.DECREASING->1.0+progress}
-        val jitter=if(c.jitter) 0.85+0.30*random.coerceIn(0.0,1.0) else 1.0
+        val jitter=if(c.jitter)0.85+0.30*random.coerceIn(0.0,1.0) else 1.0
         return max(c.burstMs()+100L,(c.interval*1000L*factor*jitter).roundToLong().coerceIn(5000,300000))
     }
 }
-data class RoundResult(val player:String,val millis:Long)
-class Scores(context:Context){
-    private val prefs=context.getSharedPreferences("scores",Context.MODE_PRIVATE)
-    fun load():List<RoundResult> {
-        val a=org.json.JSONArray(prefs.getString("rounds","[]") ?: "[]")
-        return (0 until a.length()).map { val o=a.getJSONObject(it);RoundResult(o.getString("player"),o.getLong("millis")) }
-    }
-    fun add(r:RoundResult){val a=org.json.JSONArray();(load()+r).forEach{a.put(org.json.JSONObject().put("player",it.player).put("millis",it.millis))};prefs.edit().putString("rounds",a.toString()).apply()}
-    fun clear(){prefs.edit().remove("rounds").apply()}
-}
-
 class Roster(context:Context){
     private val p=context.getSharedPreferences("players",Context.MODE_PRIVATE)
-    fun load():List<String> = runCatching{val a=org.json.JSONArray(p.getString("names","[]"));(0 until a.length()).map{a.getString(it)}}.getOrDefault(emptyList())
-    fun save(names:List<String>){p.edit().putString("names",org.json.JSONArray(names).toString()).apply()}
+    fun load():List<String> = runCatching{val a=org.json.JSONArray(p.getString("names","[]")!!);(0 until a.length()).map{a.getString(it)}}.getOrDefault(emptyList())
 }
