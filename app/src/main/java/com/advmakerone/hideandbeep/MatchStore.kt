@@ -7,12 +7,12 @@ import org.json.JSONObject
 private fun JSONArray.objects()=(0 until length()).map{getJSONObject(it)}
 private fun Player.json()=JSONObject().put("id",id).put("name",name).put("avatar",avatar).put("photo",photo?:JSONObject.NULL)
 private fun JSONObject.player()=Player(getString("id"),getString("name"),optInt("avatar"),if(isNull("photo"))null else getString("photo"))
-private fun HuntResult.json()=JSONObject().put("hider",hider).put("finder",finder?:JSONObject.NULL).put("millis",millis)
+private fun HuntResult.json()=JSONObject().put("hider",hider).put("finder",finder?:JSONObject.NULL).put("millis",millis).put("completed",completed)
 private fun Match.json()=JSONObject().put("id",id).put("players",JSONArray(players.map{it.json()})).put("turns",turns)
     .put("fixed",fixedHider?:JSONObject.NULL).put("first",first).put("results",JSONArray(results.map{it.json()})).put("pending",awaitingNext).put("manual",manual).put("chosen",chosenHider?:JSONObject.NULL).put("roundLimit",roundLimit?:JSONObject.NULL).put("finished",finished)
 private fun JSONObject.match()=Match(getString("id"),getJSONArray("players").objects().map{it.player()},getInt("turns"),
     if(isNull("fixed"))null else getString("fixed"),optInt("first"),getJSONArray("results").objects().map{
-        HuntResult(it.getString("hider"),if(it.isNull("finder"))null else it.getString("finder"),it.getLong("millis"))
+        HuntResult(it.getString("hider"),if(it.isNull("finder"))null else it.getString("finder"),it.getLong("millis"),it.optBoolean("completed",!it.isNull("finder")))
     },optBoolean("pending"),optBoolean("manual"),if(isNull("chosen"))null else getString("chosen"),if(isNull("roundLimit"))null else getInt("roundLimit"),optBoolean("finished"))
 class MatchStore(context:Context){
     private val p=context.getSharedPreferences("matches_v2",Context.MODE_PRIVATE)
@@ -31,6 +31,17 @@ class MatchStore(context:Context){
         check(edit.commit())
     }
     fun record(token:String,finder:String?,ms:Long):Match? {val m=active()?.record(token,finder,ms)?:return null;save(m);return m}
+    fun correctWinner(matchId:String,index:Int,finder:String?):Match? {
+        val current=active()
+        if(current?.id==matchId){
+            val corrected=current.correctWinner(index,finder)?:return null
+            save(corrected);return corrected
+        }
+        val all=history()
+        val corrected=all.firstOrNull{it.id==matchId}?.correctWinner(index,finder)?:return null
+        check(p.edit().putString("history",JSONArray(all.map{if(it.id==matchId)corrected.json() else it.json()}).toString()).commit())
+        return corrected
+    }
     fun clearActive(){check(p.edit().remove("active").commit())}
     fun turns()=p.getInt("turns",1).coerceIn(1,20)
     fun rounds()=p.getInt("rounds",3).coerceIn(1,100)

@@ -3,7 +3,7 @@ package com.advmakerone.hideandbeep
 import java.util.UUID
 
 data class Player(val id:String=UUID.randomUUID().toString(),val name:String,val avatar:Int=0,val photo:String?=null)
-data class HuntResult(val hider:String,val finder:String?,val millis:Long)
+data class HuntResult(val hider:String,val finder:String?,val millis:Long,val completed:Boolean=finder!=null)
 data class Standing(val player:Player,val finds:Int,val best:Long?)
 data class Match(val id:String=UUID.randomUUID().toString(),val players:List<Player>,val turns:Int=2,
     val fixedHider:String?=null,val first:Int=0,val results:List<HuntResult> = emptyList(),val awaitingNext:Boolean=false,
@@ -23,8 +23,13 @@ data class Match(val id:String=UUID.randomUUID().toString(),val players:List<Pla
     }
     fun next()=if(complete)this else copy(awaitingNext=false,chosenHider=null)
     fun finish()=copy(finished=true)
+    fun correctWinner(index:Int,finder:String?):Match? {
+        val round=results.getOrNull(index)?:return null
+        if(!round.completed||finder!=null&&players.none{it.id==finder&&it.id!=round.hider})return null
+        return copy(results=results.mapIndexed{i,r->if(i==index)r.copy(finder=finder) else r})
+    }
     // A skipped hunt is recorded but is not a completed search opportunity.
-    val played:List<HuntResult> get()=results.filter{it.finder!=null}
+    val played:List<HuntResult> get()=results.filter{it.completed}
     val scored:List<HuntResult> get(){
         if(fixedHider!=null)return played
         val quota=players.minOf{p->played.count{it.hider==p.id}}

@@ -2,6 +2,25 @@ package com.advmakerone.hideandbeep
 import org.junit.Test
 import org.junit.Assert.*
 class MatchTest {
+    @Test fun correctWinnerPreservesOpportunityAndTime(){
+        var m=Match(players=players,fixedHider="1",roundLimit=1)
+        m=m.record(m.token,"2",1234)!!
+        assertNull(m.correctWinner(0,"1"));assertNull(m.correctWinner(0,"unknown"));assertNull(m.correctWinner(4,"3"))
+        m=m.correctWinner(0,"3")!!
+        assertEquals("3",m.results.single().finder);assertEquals(1234L,m.results.single().millis)
+        assertEquals(1,m.standings(true).sumOf{it.finds});assertEquals("3",m.standings(true).first().player.id)
+        m=m.correctWinner(0,null)!!
+        assertEquals(1,m.played.size);assertEquals(1,m.scored.size);assertEquals(0,m.standings(true).sumOf{it.finds})
+        assertEquals("4",m.correctWinner(0,"4")!!.results.single().finder)
+    }
+    @Test fun revokedPointDoesNotUnbalanceRotation(){
+        var m=Match(players=players,turns=1)
+        repeat(4){m=m.record(m.token,m.finders.first().id,1000)!!.next()}
+        m=m.correctWinner(0,null)!!
+        assertEquals(4,m.scored.size);assertEquals(3,m.standings(true).sumOf{it.finds})
+        val skipped=Match(players=players).let{it.record(it.token,null,0)!!}
+        assertNull(skipped.correctWinner(0,"2"))
+    }
     @Test fun earlyFinishBalanced(){
         var m=Match(players=players,turns=2)
         repeat(5){m=m.record(m.token,m.finders.first().id,1000L+it)!!.next()}

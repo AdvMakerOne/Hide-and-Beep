@@ -102,6 +102,8 @@ class MainActivity:ComponentActivity(){
         var confirm by remember{mutableStateOf<String?>(null)}
         var menu by remember{mutableStateOf(false)}
         var selectedHistory by remember{mutableStateOf<Match?>(null)}
+        var correctionIndex by rememberSaveable{mutableIntStateOf(0)}
+        var correctionFromHistory by rememberSaveable{mutableStateOf(false)}
         var notice by remember{mutableStateOf<String?>(null)}
         val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){}
         fun update(c:Config){config=c.checked();prefs.save(config)}
@@ -123,6 +125,16 @@ class MainActivity:ComponentActivity(){
             store.save(final);match=final;screen="match";menu=false;confirm=null
             if(state.running)GameService.action(this,GameService.STOP,state.roundToken)
         }
+        fun openCorrection(m:Match,fromHistory:Boolean=false){
+            if(m.played.isEmpty()||state.running)return
+            correctionIndex=m.results.indexOfLast{it.completed};correctionFromHistory=fromHistory
+            go("correctWinner")
+        }
+        fun applyCorrection(m:Match,finder:String?){
+            val updated=store.correctWinner(m.id,correctionIndex,finder)?:return
+            if(match?.id==updated.id)match=updated
+            if(correctionFromHistory){selectedHistory=updated;go("historyDetail")}else go("match")
+        }
         fun act(a:String,finder:String?=null){match?.let{GameService.action(this,a,it.token,finder)}}
         DisposableEffect(Unit){onDispose{stopPreview()}}
         LaunchedEffect(preview){if(preview!=null){delay(config.burstMs()+200L);stopPreview()}}
@@ -133,7 +145,7 @@ class MainActivity:ComponentActivity(){
         }
         LaunchedEffect(state.running){while(state.running){now=SystemClock.elapsedRealtime();delay(100)}}
         val hunting=screen=="match"&&state.running
-        val dim=(hunting&&config.screen!=ScreenMode.AWAKE)||screen=="stealthPreview"
+        val dim=hunting||screen=="stealthPreview"
         // Immersive mode is intentionally limited to active stealth hunts; ordinary pages remain edge-to-edge.
         DisposableEffect(dim){
             val controller=WindowCompat.getInsetsController(window,window.decorView)
@@ -145,7 +157,7 @@ class MainActivity:ComponentActivity(){
             onDispose{if(dim){controller.show(WindowInsetsCompat.Type.systemBars());controller.systemBarsBehavior=previous}}
         }
         SideEffect{
-            if(hunting&&config.screen!=ScreenMode.SLEEP)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if(hunting||screen=="stealthPreview")window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val w=window.attributes
             val brightness=if(dim)config.stealthBrightness/100f else -1f
@@ -160,6 +172,7 @@ class MainActivity:ComponentActivity(){
                 "advanced"->go("sound")
                 "sound","timing"->go("settings")
                 "historyDetail"->go("history")
+                "correctWinner"->go(if(correctionFromHistory)"historyDetail" else "match")
                 else->go("home")
             }
         }
@@ -227,13 +240,12 @@ class MainActivity:ComponentActivity(){
                     "settings"->{
                         Header("Settings","Done",{go("home")})
                         Surface(shape=Shape,color=Panel){Column(Modifier.padding(12.dp)){
-                            SettingLink("Clue timing", "${config.interval}s · "+cadenceName(config.cadence)){go("timing")}
+                            SettingLink("Clue timing", "${config.interval}s start"){go("timing")}
                             HorizontalDivider(color=Color.White.copy(alpha=.08f))
                             SettingLink("Clue sound",if(config.tone==Tone.LOCATOR)"Locator pulse" else toneName(config.tone)){go("sound")}
                             HorizontalDivider(color=Color.White.copy(alpha=.08f))
-                            CompactChoice("Screen",listOf("Allow screen off","Normal brightness","Stealth (awake)"),config.screen.ordinal){update(config.copy(screen=ScreenMode.entries[it]))}
-                            PresetChoice("Stealth brightness",config.stealthBrightness,listOf(5,10,15,20,25,30),"%"){update(config.copy(stealthBrightness=it))}
-                            SettingLink("Preview stealth screen","Try it"){go("stealthPreview")}
+                            PresetChoice("Hunt brightness",config.stealthBrightness,listOf(5,10,15,20,25,30),"%"){update(config.copy(stealthBrightness=it))}
+                            SettingLink("Preview hunt screen","Try it"){go("stealthPreview")}
                         }}
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick={confirm="reset"},modifier=Modifier.fillMaxWidth()){Text("Restore defaults")}
@@ -252,11 +264,20 @@ class MainActivity:ComponentActivity(){
                     "timing"->{
                         Header("Clue timing","Done",{go("settings")})
                         Surface(shape=Shape,color=Panel){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                            PresetGrid("Clue interval",config.interval,listOf(10,15,20,30,45,60,90,120),"s"){update(config.copy(interval=it))}
+                            PresetGrid("Starting interval",config.interval,listOf(10,15,20,30,45,60,90,120),"s"){update(config.copy(interval=it))}
                             HorizontalDivider(color=Color.White.copy(alpha=.08f))
                             PresetGrid("Start countdown",config.delay,listOf(0,10,15,20,30,45,60,120),"s"){update(config.copy(delay=it))}
-                            CompactChoice("Clues",listOf("Stay steady","Get closer together","Get farther apart"),config.cadence.ordinal){update(config.copy(cadence=Cadence.entries[it]))}
-                            Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text("Surprise timing",Modifier.weight(1f));Switch(config.jitter,{update(config.copy(jitter=it))})}
+                            HorizontalDivider(color=Color.White.copy(alpha=.08f))
+                            Row(Modifier.fillMaxWidth().heightIn(min=38.dp),verticalAlignment=Alignment.CenterVertically){
+                                Text("Reduction per clue",Modifier.weight(1f),fontSize=14.sp)
+                                Text("10% · ${ClueTiming.reductionMs(config)/1000.0}s",color=Mint,fontWeight=FontWeight.Bold,fontSize=13.sp)
+                            }
+                            Row(Modifier.fillMaxWidth().heightIn(min=34.dp),verticalAlignment=Alignment.CenterVertically){
+                                Text("Minimum interval",Modifier.weight(1f),fontSize=14.sp)
+                                Text("10s",color=Mint,fontSize=13.sp)
+                            }
+                            Text("Clues get closer together by the same amount each time.",color=Muted,fontSize=12.sp)
+                            if(config.burstMs()+100L>ClueTiming.MIN_INTERVAL_MS)Text("Long clue patterns may extend the minimum interval.",color=Gold,fontSize=12.sp)
                         }}
                         Spacer(Modifier.weight(1f))
                     }
@@ -298,17 +319,21 @@ class MainActivity:ComponentActivity(){
                             Header("Game complete!","Home",{endMatch()})
                             FinalResults(m,Modifier.weight(1f))
                             Primary("Play again"){store.clearActive();match=null;screen="home"}
+                            TextButton(onClick={openCorrection(m)},enabled=m.played.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text("Change winner")}
                         }else if(m.awaitingNext){
                             val last=m.results.last();val winner=m.players.firstOrNull{it.id==last.finder}
                             Header("Round ${m.results.size} of ${m.total}","",{})
                             RoundProgress(m.results.size,m.total)
                             Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                                 if(winner!=null){Avatar(winner,70.dp);Text("${winner.name} found it!",fontSize=26.sp,fontWeight=FontWeight.ExtraBold,color=Mint,maxLines=1,overflow=TextOverflow.Ellipsis);Text("${clock(last.millis)}  •  +1 point",color=Gold,fontSize=18.sp)}
-                                else Text("Round skipped",fontSize=25.sp,fontWeight=FontWeight.Bold)
+                                else Text(if(last.completed)"No winner" else "Round skipped",fontSize=25.sp,fontWeight=FontWeight.Bold)
                             }
                             Leaderboard(m.standings(),Modifier.weight(1.5f))
                             Primary("Next round"){val next=m.next();store.save(next);match=next;notice=null}
-                            TextButton(onClick={confirm="end"},modifier=Modifier.fillMaxWidth()){Text("Finish game")}
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                                TextButton(onClick={openCorrection(m)},enabled=m.played.isNotEmpty()){Text("Change winner")}
+                                TextButton(onClick={confirm="end"}){Text("Finish game")}
+                            }
                         }else if(m.needsHider){
                             Header("Round ${m.number} of ${m.total}","Finish",{confirm="end"})
                             RoundProgress(m.results.size,m.total)
@@ -381,10 +406,28 @@ class MainActivity:ComponentActivity(){
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){TextButton(onClick={page--},enabled=page>0){Text("Previous")};TextButton(onClick={page++},enabled=(page+1)*5<history.size){Text("Next")}}
                         }
                     }
+                    "correctWinner"->{
+                        val m=if(correctionFromHistory)selectedHistory else match
+                        Header("Change winner","Cancel",{go(if(correctionFromHistory)"historyDetail" else "match")})
+                        val indexes=m?.results?.indices?.filter{m.results[it].completed}.orEmpty()
+                        if(m!=null&&indexes.isNotEmpty()){
+                            val index=correctionIndex.takeIf{it in indexes}?:indexes.last()
+                            val round=m.results[index]
+                            CompactChoice("Round",indexes.map{"Round ${it+1}"},indexes.indexOf(index)){correctionIndex=indexes[it]}
+                            Text("Who really found it?",fontSize=22.sp,fontWeight=FontWeight.Bold)
+                            Text("Hider: ${m.players.firstOrNull{it.id==round.hider}?.name.orEmpty()}",color=Muted,fontSize=13.sp)
+                            Text("Original time: ${clock(round.millis)} · one point will be reassigned.",color=Muted,fontSize=13.sp)
+                            PlayerGrid(m.players.filter{it.id!=round.hider},Modifier.weight(1f),selectedIds=round.finder?.let{setOf(it)}?:emptySet(),onTap={player->correctionIndex=index;applyCorrection(m,player.id)},selectionLabels=false)
+                            OutlinedButton(onClick={correctionIndex=index;applyCorrection(m,null)},modifier=Modifier.fillMaxWidth()){Text("No winner")}
+                        }else{
+                            Spacer(Modifier.weight(1f))
+                            Text("No completed rounds to correct.",color=Muted)
+                        }
+                    }
                     "historyDetail"->{
                         Header("Game results","Back",{go("history")})
                         val m=selectedHistory
-                        if(m!=null){FinalResults(m,Modifier.weight(1f))}
+                        if(m!=null){FinalResults(m,Modifier.weight(1f));TextButton(onClick={openCorrection(m,true)},enabled=m.played.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text("Change winner")}}
                         else Primary("Back to history"){go("history")}
                     }
                 }
@@ -477,7 +520,7 @@ class MainActivity:ComponentActivity(){
         else Text(Animals[Math.floorMod(p.avatar,Animals.size)],fontSize=(diameter.value*.53f).sp,modifier=Modifier.alpha(if(dim).85f else 1f))
     }
 }
-@Composable private fun PlayerGrid(players:List<Player>,modifier:Modifier=Modifier,compact:Boolean=false,dim:Boolean=false,enabled:Boolean=true,selectedIds:Set<String>?=null,onTap:((Player)->Unit)?=null){
+@Composable private fun PlayerGrid(players:List<Player>,modifier:Modifier=Modifier,compact:Boolean=false,dim:Boolean=false,enabled:Boolean=true,selectedIds:Set<String>?=null,selectionLabels:Boolean=true,onTap:((Player)->Unit)?=null){
     BoxWithConstraints(modifier.fillMaxWidth()){
         val cols=when{players.size<=1->1;players.size<=4->2;players.size<=9->3;else->4}
         val rows=((players.size+cols-1)/cols).coerceAtLeast(1)
@@ -487,14 +530,14 @@ class MainActivity:ComponentActivity(){
                 Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     group.forEach{p->
                         val selected=selectedIds==null||p.id in selectedIds
-                        val tile=Modifier.weight(1f).fillMaxHeight().clip(Shape).background(if(dim)Color.Black else Panel)
-                            .then(if(selectedIds!=null&&selected)Modifier.border(1.dp,Mint,Shape) else Modifier)
+                        val tile=Modifier.weight(1f).fillMaxHeight().clip(Shape).background(if(dim)Color(0xFF080808) else Panel)
+                            .then(if(dim)Modifier.border(1.dp,StealthOutline,Shape) else if(selectedIds!=null&&selected)Modifier.border(1.dp,Mint,Shape) else Modifier)
                         val interaction=remember{MutableInteractionSource()}
                         val target=if(onTap==null)tile else if(dim)tile.clickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button){onTap(p)} else tile.clickable(enabled=enabled,role=Role.Button){onTap(p)}
                         Column(target,horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                             Box(Modifier.alpha(if(selected)1f else .38f)){Avatar(p,diameter,dim)}
                             Text(p.name,color=if(dim)StealthText else if(selected)Color.White else Muted,fontSize=if(compact||players.size>6)12.sp else 16.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(horizontal=4.dp,vertical=2.dp))
-                            if(selectedIds!=null)Text(if(selected)"Playing" else "Sitting out",color=if(selected)Mint else Muted,fontSize=11.sp)
+                            if(selectedIds!=null&&selectionLabels)Text(if(selected)"Playing" else "Sitting out",color=if(selected)Mint else Muted,fontSize=11.sp)
                         }
                     }
                     repeat(cols-group.size){Spacer(Modifier.weight(1f))}
@@ -518,11 +561,12 @@ class MainActivity:ComponentActivity(){
     val rank=m.standings(final=true)
     val top=rank.first()
     val tied=rank.count{it.finds==top.finds&&it.best==top.best}>1
+    val showPodium=m.competitive&&top.finds>0
     Column(modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
-        Text(when{!m.competitive->"Good game!";tied->"It's a tie!";else->"${top.player.name} wins!"},color=Gold,fontSize=26.sp,fontWeight=FontWeight.ExtraBold,modifier=Modifier.align(Alignment.CenterHorizontally),maxLines=1,overflow=TextOverflow.Ellipsis)
+        Text(when{!showPodium->"Good game!";tied->"It's a tie!";else->"${top.player.name} wins!"},color=Gold,fontSize=26.sp,fontWeight=FontWeight.ExtraBold,modifier=Modifier.align(Alignment.CenterHorizontally),maxLines=1,overflow=TextOverflow.Ellipsis)
         Text("${m.played.size} rounds played"+if(m.competitive&&m.scored.size<m.played.size)" • ${m.scored.size} scored" else "",color=Muted,fontSize=13.sp,modifier=Modifier.align(Alignment.CenterHorizontally))
-        if(!m.competitive)Text("Casual results · no balanced hiding rotation",color=Muted,fontSize=12.sp,modifier=Modifier.align(Alignment.CenterHorizontally))
-        if(m.competitive){
+        if(!m.competitive)Text(if(m.played.isEmpty())"No completed rounds" else "Casual results · no balanced hiding rotation",color=Muted,fontSize=12.sp,modifier=Modifier.align(Alignment.CenterHorizontally))
+        if(showPodium){
             Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.Bottom){
                 val order=if(rank.size>=3)listOf(1,0,2) else rank.indices.toList()
                 order.forEach{i->
@@ -537,7 +581,7 @@ class MainActivity:ComponentActivity(){
             }
         }
         Text(if(m.competitive)"Final standings" else "Finds by player",fontWeight=FontWeight.Bold,color=Color.White,fontSize=15.sp)
-        Leaderboard(rank,Modifier.weight(if(m.competitive)2f else 1f),showPlaces=m.competitive)
+        Leaderboard(rank,Modifier.weight(if(showPodium)2f else 1f),showPlaces=showPodium)
     }
 }
 @Composable private fun Leaderboard(rank:List<Standing>,modifier:Modifier,showPlaces:Boolean=true){
@@ -651,6 +695,6 @@ private fun decodePhoto(context:Context,uri:Uri):Bitmap{
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Zoom",fontSize=13.sp);Slider(zoom,{zoom=it;clamp()},modifier=Modifier.weight(1f),valueRange=1f..6f)}
     Primary("Use photo"){val square=Bitmap.createBitmap(bitmap,left(),top(),side(),side());onSave(Bitmap.createScaledBitmap(square,384,384,true))}
 }
-private fun cadenceName(c:Cadence)=when(c){Cadence.CONSTANT->"Steady";Cadence.INCREASING->"More frequent";Cadence.DECREASING->"Less frequent"}
+
 private fun toneName(t:Tone)=when(t){Tone.LOCATOR->"Locator pulse";Tone.SINE->"Classic beep";Tone.CHIRP->"Chirp";Tone.PULSE->"Electronic pulse";Tone.NOISE->"Noise"}
 private fun clock(ms:Long):String{val sec=ms/1000;return "%02d:%02d.%01d".format(sec/60,sec%60,(ms%1000)/100)}

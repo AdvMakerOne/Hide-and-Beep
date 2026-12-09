@@ -4,12 +4,9 @@ import android.content.Context
 import kotlin.math.*
 import kotlin.random.Random
 
-enum class Cadence { CONSTANT, INCREASING, DECREASING }
 enum class Tone { SINE, CHIRP, PULSE, NOISE, LOCATOR }
-enum class ScreenMode { SLEEP, AWAKE, DARK }
 data class Config(val interval:Int=20,val delay:Int=15,val hz:Int=1700,val count:Int=3,val duration:Int=350,val gap:Int=200,
-    val volume:Int=80,val tone:Tone=Tone.LOCATOR,val screen:ScreenMode=ScreenMode.DARK,val jitter:Boolean=true,
-    val cadence:Cadence=Cadence.INCREASING,val difficulty:Int=0,val stealthBrightness:Int=10){
+    val volume:Int=80,val tone:Tone=Tone.LOCATOR,val difficulty:Int=0,val stealthBrightness:Int=10){
     fun checked()=copy(interval=interval.coerceIn(10,120),delay=delay.coerceIn(0,120),hz=hz.coerceIn(500,6000),
         count=count.coerceIn(1,5),duration=duration.coerceIn(100,2000),gap=gap.coerceIn(100,1000),volume=volume.coerceIn(0,100),difficulty=difficulty.coerceIn(0,100),stealthBrightness=stealthBrightness.coerceIn(5,30))
     fun burstMs()=count*duration+(count-1)*gap
@@ -22,15 +19,13 @@ class Settings(context:Context){
         val c=Config(p.getInt("interval",20),p.getInt("delay",15),p.getInt("hz",1700),
             if(old)3 else p.getInt("count",3),if(old)350 else p.getInt("duration",350),if(old)200 else p.getInt("gap",200),
             p.getInt("volume",80),if(old)Tone.LOCATOR else runCatching{Tone.valueOf(p.getString("tone","LOCATOR")!!)}.getOrDefault(Tone.LOCATOR),
-            if(old)ScreenMode.DARK else runCatching{ScreenMode.valueOf(p.getString("screen","DARK")!!)}.getOrDefault(ScreenMode.DARK),
-            if(old)true else p.getBoolean("jitter",true),runCatching{Cadence.valueOf(p.getString("cadence","INCREASING")!!)}.getOrDefault(Cadence.INCREASING),p.getInt("difficulty",0),p.getInt("stealthBrightness",10)).checked()
+            p.getInt("difficulty",0),p.getInt("stealthBrightness",10)).checked()
         if(old)save(c)
         return c
     }
     fun save(c:Config){p.edit().putBoolean("v2",true).putInt("interval",c.interval).putInt("delay",c.delay).putInt("hz",c.hz)
         .putInt("count",c.count).putInt("duration",c.duration).putInt("gap",c.gap).putInt("volume",c.volume)
-        .putString("tone",c.tone.name).putString("screen",c.screen.name).putBoolean("jitter",c.jitter)
-        .putString("cadence",c.cadence.name).putInt("difficulty",c.difficulty).putInt("stealthBrightness",c.stealthBrightness).apply()}
+        .putString("tone",c.tone.name).remove("screen").remove("jitter").remove("cadence").putInt("difficulty",c.difficulty).putInt("stealthBrightness",c.stealthBrightness).apply()}
 }
 object Synthesis{
     const val RATE=44100
@@ -84,12 +79,15 @@ object Synthesis{
     }
 }
 object ClueTiming{
-    fun nextMs(raw:Config,elapsedMs:Long,random:Double):Long{
+    const val REDUCTION_PERCENT=10
+    const val MIN_INTERVAL_MS=10_000L
+    fun reductionMs(raw:Config)=raw.checked().interval*1000L*REDUCTION_PERCENT/100
+    fun nextMs(raw:Config,completedIntervals:Int):Long{
         val c=raw.checked()
-        val progress=(elapsedMs.coerceAtLeast(0)/240000.0).coerceIn(0.0,1.0)
-        val factor=when(c.cadence){Cadence.CONSTANT->1.0;Cadence.INCREASING->1.0-0.67*progress;Cadence.DECREASING->1.0+progress}
-        val jitter=if(c.jitter)0.85+0.30*random.coerceIn(0.0,1.0) else 1.0
-        return max(c.burstMs()+100L,(c.interval*1000L*factor*jitter).roundToLong().coerceIn(10000,120000))
+        val start=c.interval*1000L
+        // Initial clue marks hunt start. First interval is the selected starting value.
+        val nominal=(start-reductionMs(c)*completedIntervals.coerceIn(0,10)).coerceAtLeast(MIN_INTERVAL_MS)
+        return max(c.burstMs()+100L,nominal)
     }
 }
 class Roster(context:Context){

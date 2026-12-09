@@ -5,7 +5,6 @@ import android.content.*
 import android.media.*
 import android.os.*
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlin.random.Random
 
 data class GameState(val running:Boolean=false,val paused:Boolean=false,val next:Long=0,val clues:Int=0,val hiding:Boolean=false,
     val remaining:Long=0,val started:Long=0,val pausedAt:Long=0,val roundToken:String="",val error:String?=null){
@@ -70,7 +69,7 @@ class GameService:Service(){
         player=try{playPcm(pcm)}catch(e:Exception){stopGame("Unable to play clue. Check audio output.");return}
         handler.postDelayed(release,config.burstMs()+100L)
         state.value=s.copy(clues=s.clues+1,hiding=false,started=if(s.hiding)now else s.started)
-        schedule(ClueTiming.nextMs(config,now-state.value.started,Random.nextDouble()))
+        schedule(ClueTiming.nextMs(config,s.clues))
     }
     private fun releaseAudio(){handler.removeCallbacks(release);player?.let{runCatching{it.stop()};it.release()};player=null}
     private fun stopGame(error:String?=null){cleanup();state.value=GameState(error=error);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
