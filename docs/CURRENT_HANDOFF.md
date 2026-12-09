@@ -1,11 +1,23 @@
 # V2 current handoff
 
-V1 was successfully built and installed on Galaxy S23 at commit 17649be70ce09fe888a675f9814c08a37b98c693. V2 is a substantial source redesign and has NOT been built or tested on device. Retains V1's verified dependency versions, BAT and signing path. Adds rotating/fixed hider match state, per-finder point awards, round results, history, profile camera/picker/crop, compact non-scrolling pages, broadband locator and directionality difficulty. Defaults migrate old audio choice to locator, three pulses, randomized timing and dim-awake; preserve old interval, delay and cadence; preserve existing app volume (80% only for a fresh install). Legacy scores stay on disk but are not mixed into new competitive match history. Maximum 12 players, five turns per player, 100 completed matches. No external photo upload. Camera/picker may need device compatibility fixes.
+V2 source at remote `main` commit `efc0ae847ed58ef0e0aa673fe06319f9d31d9942` has now passed the requested build, copy, install, and launch checks on 2026-12-08. The checkout is `C:\Github\Hide-and-Beep`.
 
-Next: compile/test/lint using Build_APK.bat, install with adb install -r, exercise full four-player 4-round match, score/rotation/skip/restart/duplicate tap/process recovery, photo/crop/camera with synthetic images, all settings, actual no-scroll screenshots in portrait (and landscape/large font), screen-off and audio routing, audible directionality at matched perceived loudness, comfortable loudness versus V1 at the same Android media volume. Fix failures, commit evidence. No verified V2 APK yet.
+## Reproduce
 
-Audio revision: default app level 80%; RMS normalization target 0.36 before smooth peak limiting (ceiling 0.94 full scale), with output scaling by app volume. Preserve explicit saved level, including 100% chosen by owner. Android media volume remains user-controlled; actual phone SPL and localization unqualified. Added RMS/peak/scaling tests, not yet executed in Android Gradle.
+- Run `Build_APK.bat` on Windows with JDK 17+, Android SDK API 37.2, and H: Google Drive mounted.
+- It runs `:app:testDebugUnitTest`, `:app:lintDebug`, and `:app:assembleDebug` using Gradle 9.6.0.
+- APK: `H:\My Drive\Android Builds\Hide-and-Beep\HideAndBeep.apk`.
+- Install/update while preserving app data: `adb install -r "H:\My Drive\Android Builds\Hide-and-Beep\HideAndBeep.apk"`.
 
-Control redesign: direct 10–120s clue presets, hiding 0–120s presets, volume presets including 100%, discrete five-position locator difficulty, advanced pulse count 1–5, duration 100–2000ms, gap 100–1000ms and tonal pitch 500–6000Hz. Actual adaptive/random timing is also bounded to 10–120s; long patterns may extend short nominal intervals to avoid overlap. Existing out-of-range settings are clamped on load. Tests added; device layout and Gradle qualification remain pending.
+## Latest qualification
 
-OLED stealth: default dim-awake (also applied to optional screen-off mode) uses pure black, 1% requested window brightness, transient swipe-reveal system bars, no progress bar, reduced monochrome text, small desaturated/dimmed player images and transparent large tap targets without ripple. Normal brightness remains an opt-in. Hiding countdown is equally dim; round results restore normal appearance and system bars. Confirm actual S23 minimum luminance under a bed, player recognizability, swipe/back navigation, settings restore, and brightness restoration after finishing, canceling, backgrounding and rotating. No measured luminance or device validation yet.
+- Build entrypoint: PASS; APK copied to the path above.
+- Unit tests: PASS, 10 total (MatchTest 3, SynthesisTest 7), 0 failures/errors.
+- Android lint: PASS (`:app:lintDebug`). Compilation has deprecated API and unused-result warnings.
+- Galaxy S23 (`SM-S911U`, Android 17 / API 37): `adb install -r` PASS; launcher dispatch PASS; `MainActivity` observed resumed and focused. One post-launch screenshot was visually inspected; the Players screen rendered and stored app content remained after update.
+- APK SHA-256: `24d912f901b64fcf2e01edff72bb86efc7389f78727a6c1c596f10f1e907b00f`.
+- Debug signing uses the existing host debug keystore; release signing is not configured.
+
+## Remaining qualification
+
+This pass was scoped to build, test, copy, install, and launch. It did not exercise the V2 four-player match workflow, scoring and rotation, skipped rounds/history, photo picker/camera/crop, sound preview and timing, large-font/landscape layout, screen-off audio/directionality, OLED visibility, or brightness/system-bar restoration. These remain for family playtesting or a later focused qualification. AndroidTestBench emulator discovery remains unavailable because the installed CLI reported the emulator tool missing from `C:\Android`; the connected Galaxy S23 was used for this requested install check.
