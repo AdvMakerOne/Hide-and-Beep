@@ -9,11 +9,11 @@ private fun Player.json()=JSONObject().put("id",id).put("name",name).put("avatar
 private fun JSONObject.player()=Player(getString("id"),getString("name"),optInt("avatar"),if(isNull("photo"))null else getString("photo"))
 private fun HuntResult.json()=JSONObject().put("hider",hider).put("finder",finder?:JSONObject.NULL).put("millis",millis)
 private fun Match.json()=JSONObject().put("id",id).put("players",JSONArray(players.map{it.json()})).put("turns",turns)
-    .put("fixed",fixedHider?:JSONObject.NULL).put("first",first).put("results",JSONArray(results.map{it.json()})).put("pending",awaitingNext)
+    .put("fixed",fixedHider?:JSONObject.NULL).put("first",first).put("results",JSONArray(results.map{it.json()})).put("pending",awaitingNext).put("manual",manual).put("chosen",chosenHider?:JSONObject.NULL)
 private fun JSONObject.match()=Match(getString("id"),getJSONArray("players").objects().map{it.player()},getInt("turns"),
     if(isNull("fixed"))null else getString("fixed"),optInt("first"),getJSONArray("results").objects().map{
         HuntResult(it.getString("hider"),if(it.isNull("finder"))null else it.getString("finder"),it.getLong("millis"))
-    },optBoolean("pending"))
+    },optBoolean("pending"),optBoolean("manual"),if(isNull("chosen"))null else getString("chosen"))
 class MatchStore(context:Context){
     private val p=context.getSharedPreferences("matches_v2",Context.MODE_PRIVATE)
     private val legacy=Roster(context)
@@ -34,5 +34,8 @@ class MatchStore(context:Context){
     fun clearActive(){check(p.edit().remove("active").commit())}
     fun turns()=p.getInt("turns",2).coerceIn(1,5)
     fun fixed()=p.getString("fixed",null)
-    fun saveSetup(turns:Int,fixed:String?){p.edit().putInt("turns",turns).putString("fixed",fixed).apply()}
+    fun manual()=p.getBoolean("manualHider",false)
+    fun excluded():Set<String> = p.getStringSet("excluded",emptySet())?.toSet() ?: emptySet()
+    fun saveExcluded(ids:Set<String>){p.edit().putStringSet("excluded",ids).apply()}
+    fun saveSetup(turns:Int,fixed:String?,manual:Boolean=false){p.edit().putInt("turns",turns).putString("fixed",fixed).putBoolean("manualHider",manual).apply()}
 }

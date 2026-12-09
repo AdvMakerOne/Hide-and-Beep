@@ -9,3 +9,5 @@ Locator pulse is the default (700–6000 Hz filtered noise, 3 short pulses); app
 Clue interval is bounded to 10–120 seconds, with one-tap common durations. Adaptive/jitter timing respects those bounds, with non-overlap protection. Hiding delay 0–120 seconds; sound details remain under advanced settings.
 
 Default OLED stealth hunt: pure black, dimmed faces and text, large invisible tap targets, transient system bars. Normal brightness is optional. Brightness is restored outside active hunts.
+
+Playtest feedback update: high-contrast normal text, 10% default adjustable stealth brightness (5–30%) with preview, natural-color dimmed faces, “I'm Done Hiding!” and Start countdown wording, automatic/manual/dedicated hider modes, temporary participation selection. Saved player photos and existing match/history data are retained. Manual mode uses the chosen game length and permits choosing any participating player each round.

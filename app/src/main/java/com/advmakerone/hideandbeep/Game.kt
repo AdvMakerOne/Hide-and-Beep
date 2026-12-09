@@ -9,9 +9,9 @@ enum class Tone { SINE, CHIRP, PULSE, NOISE, LOCATOR }
 enum class ScreenMode { SLEEP, AWAKE, DARK }
 data class Config(val interval:Int=20,val delay:Int=15,val hz:Int=1700,val count:Int=3,val duration:Int=350,val gap:Int=200,
     val volume:Int=80,val tone:Tone=Tone.LOCATOR,val screen:ScreenMode=ScreenMode.DARK,val jitter:Boolean=true,
-    val cadence:Cadence=Cadence.INCREASING,val difficulty:Int=0){
+    val cadence:Cadence=Cadence.INCREASING,val difficulty:Int=0,val stealthBrightness:Int=10){
     fun checked()=copy(interval=interval.coerceIn(10,120),delay=delay.coerceIn(0,120),hz=hz.coerceIn(500,6000),
-        count=count.coerceIn(1,5),duration=duration.coerceIn(100,2000),gap=gap.coerceIn(100,1000),volume=volume.coerceIn(0,100),difficulty=difficulty.coerceIn(0,100))
+        count=count.coerceIn(1,5),duration=duration.coerceIn(100,2000),gap=gap.coerceIn(100,1000),volume=volume.coerceIn(0,100),difficulty=difficulty.coerceIn(0,100),stealthBrightness=stealthBrightness.coerceIn(5,30))
     fun burstMs()=count*duration+(count-1)*gap
     fun periodMs()=max(interval*1000L,burstMs()+100L)
 }
@@ -23,14 +23,14 @@ class Settings(context:Context){
             if(old)3 else p.getInt("count",3),if(old)350 else p.getInt("duration",350),if(old)200 else p.getInt("gap",200),
             p.getInt("volume",80),if(old)Tone.LOCATOR else runCatching{Tone.valueOf(p.getString("tone","LOCATOR")!!)}.getOrDefault(Tone.LOCATOR),
             if(old)ScreenMode.DARK else runCatching{ScreenMode.valueOf(p.getString("screen","DARK")!!)}.getOrDefault(ScreenMode.DARK),
-            if(old)true else p.getBoolean("jitter",true),runCatching{Cadence.valueOf(p.getString("cadence","INCREASING")!!)}.getOrDefault(Cadence.INCREASING),p.getInt("difficulty",0)).checked()
+            if(old)true else p.getBoolean("jitter",true),runCatching{Cadence.valueOf(p.getString("cadence","INCREASING")!!)}.getOrDefault(Cadence.INCREASING),p.getInt("difficulty",0),p.getInt("stealthBrightness",10)).checked()
         if(old)save(c)
         return c
     }
     fun save(c:Config){p.edit().putBoolean("v2",true).putInt("interval",c.interval).putInt("delay",c.delay).putInt("hz",c.hz)
         .putInt("count",c.count).putInt("duration",c.duration).putInt("gap",c.gap).putInt("volume",c.volume)
         .putString("tone",c.tone.name).putString("screen",c.screen.name).putBoolean("jitter",c.jitter)
-        .putString("cadence",c.cadence.name).putInt("difficulty",c.difficulty).apply()}
+        .putString("cadence",c.cadence.name).putInt("difficulty",c.difficulty).putInt("stealthBrightness",c.stealthBrightness).apply()}
 }
 object Synthesis{
     const val RATE=44100

@@ -34,7 +34,7 @@ class GameService:Service(){
             START -> if(!s.running){
                 startForeground(1,notification())
                 val m=MatchStore(this).active()
-                if(m==null||m.complete||m.awaitingNext||m.token!=i.getStringExtra("token")){stopGame();return START_NOT_STICKY}
+                if(m==null||m.complete||m.awaitingNext||m.needsHider||m.token!=i.getStringExtra("token")){stopGame();return START_NOT_STICKY}
                 config=Settings(this).load()
                 if(config.volume==0){stopGame("Clue volume is zero.");return START_NOT_STICKY}
                 try{

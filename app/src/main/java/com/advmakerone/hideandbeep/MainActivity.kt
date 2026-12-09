@@ -34,8 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -62,9 +60,9 @@ private val Ink=Color(0xFF101722)
 private val Panel=Color(0xFF202B3C)
 private val Muted=Color(0xFFB6C4D5)
 private val Gold=Color(0xFFFFD16A)
-private val StealthText=Color(0xFF747474)
-private val StealthSecondary=Color(0xFF626262)
-private val StealthOutline=Color(0xFF373737)
+private val StealthText=Color(0xFFD2D2D2)
+private val StealthSecondary=Color(0xFFAAAAAA)
+private val StealthOutline=Color(0xFF555555)
 private val Palette=listOf(Color(0xFF395A8A),Color(0xFF67538E),Color(0xFF2A695D),Color(0xFF945348),Color(0xFF856331),Color(0xFF405E79))
 private val Animals=listOf("🦖","🦊","🐯","🐻","🐼","🐸","🦁","🐙","🐱","🐶","🦉","🚀")
 private val Shape=RoundedCornerShape(20.dp)
@@ -77,7 +75,7 @@ class MainActivity:ComponentActivity(){
         setContent{
             MaterialTheme(colorScheme=darkColorScheme(primary=Mint,onPrimary=Color(0xFF102B22),background=Ink,surface=Panel,
                 onSurface=Color.White,onSurfaceVariant=Muted,secondary=Gold)){
-                App()
+                CompositionLocalProvider(LocalContentColor provides Color.White){App()}
             }
         }
     }
@@ -89,6 +87,10 @@ class MainActivity:ComponentActivity(){
         var config by remember{mutableStateOf(prefs.load())}
         var turns by remember{mutableIntStateOf(store.turns())}
         var fixed by remember{mutableStateOf(store.fixed()?.takeIf{id->players.any{it.id==id}})}
+        var manual by remember{mutableStateOf(store.manual())}
+        var excluded by remember{mutableStateOf(store.excluded())}
+        val participants=players.filter{it.id !in excluded || it.id==fixed}
+        val hiderModes=listOf("Take turns","Choose each round","Same hider")
         var screen by rememberSaveable{mutableStateOf(if(match!=null)"match" else "home")}
         val state by GameService.state.collectAsState()
         var now by remember{mutableLongStateOf(SystemClock.elapsedRealtime())}
@@ -105,11 +107,11 @@ class MainActivity:ComponentActivity(){
         fun stopPreview(){preview?.let{runCatching{it.stop()};it.release()};preview=null}
         fun testSound(){if(preview!=null){stopPreview();return};preview=runCatching{playTone(config)}.getOrNull();previewError=preview==null}
         fun go(page:String){stopPreview();screen=page;notice=null}
-        fun setRoster(list:List<Player>){players=list;store.savePlayers(list);if(fixed!=null&&list.none{it.id==fixed})fixed=null;store.saveSetup(turns,fixed)}
+        fun setRoster(list:List<Player>){players=list;store.savePlayers(list);if(fixed!=null&&list.none{it.id==fixed})fixed=null;excluded=excluded.intersect(list.map{it.id}.toSet());store.saveExcluded(excluded);store.saveSetup(turns,fixed,manual)}
         fun startMatch(){
-            if(players.size<2)return
+            if(participants.size<2)return
             stopPreview()
-            val m=Match(players=players.toList(),turns=turns,fixedHider=fixed,first=0)
+            val m=Match(players=participants.toList(),turns=turns,fixedHider=fixed,first=0,manual=manual)
             store.save(m);match=m;screen="match";notice=null
             if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -124,7 +126,7 @@ class MainActivity:ComponentActivity(){
         }
         LaunchedEffect(state.running){while(state.running){now=SystemClock.elapsedRealtime();delay(100)}}
         val hunting=screen=="match"&&state.running
-        val dim=hunting&&config.screen!=ScreenMode.AWAKE
+        val dim=(hunting&&config.screen!=ScreenMode.AWAKE)||screen=="stealthPreview"
         // Immersive mode is intentionally limited to active stealth hunts; ordinary pages remain edge-to-edge.
         DisposableEffect(dim){
             val controller=WindowCompat.getInsetsController(window,window.decorView)
@@ -139,13 +141,15 @@ class MainActivity:ComponentActivity(){
             if(hunting&&config.screen!=ScreenMode.SLEEP)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val w=window.attributes
-            val brightness=if(dim)0.01f else -1f
+            val brightness=if(dim)config.stealthBrightness/100f else -1f
             if(w.screenBrightness!=brightness){w.screenBrightness=brightness;window.attributes=w}
         }
         BackHandler(screen!="home"){
             when(screen){
                 "match"->if(match?.complete==true)endMatch() else confirm="end"
                 "edit"->go("players")
+                "stealthPreview"->go("settings")
+                "participation","fixedHider"->go("home")
                 "advanced"->go("sound")
                 "sound","timing"->go("settings")
                 "historyDetail"->go("history")
@@ -166,21 +170,40 @@ class MainActivity:ComponentActivity(){
                             }
                         }
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                            Text("Players",fontWeight=FontWeight.Bold,fontSize=18.sp,modifier=Modifier.weight(1f))
+                            Text("Players",color=Color.White,fontWeight=FontWeight.Bold,fontSize=18.sp,modifier=Modifier.weight(1f))
+                            TextButton(onClick={go("participation")},enabled=players.isNotEmpty()){Text("Who plays?")}
                             TextButton(onClick={go("players")}){Text(if(players.isEmpty())"Add players" else "Edit players")}
                         }
                         if(players.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth().clip(Shape).background(Panel),contentAlignment=Alignment.Center){Text("Add at least two players",color=Muted)}
-                        else PlayerGrid(players,Modifier.weight(1.5f),compact=true,onTap={p->editing=p.id;go("edit")})
+                        else PlayerGrid(participants,Modifier.weight(1.5f),compact=true,onTap={p->editing=p.id;go("edit")})
                         Surface(shape=Shape,color=Panel){Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)){
                             CompactChoice("Game length",listOf("Quick","Standard","Extended","Marathon"),listOf(1,2,3,5).indexOf(turns).coerceAtLeast(0)){
-                                turns=listOf(1,2,3,5)[it];store.saveSetup(turns,fixed)
+                                turns=listOf(1,2,3,5)[it];store.saveSetup(turns,fixed,manual)
                             }
-                            val rounds=if(fixed==null)players.size*turns else (players.size-1).coerceAtLeast(0)*turns
-                            Text(if(players.size>=2)"$rounds rounds • "+if(fixed==null)"$turns hiding turn"+if(turns==1)" each" else "s each" else "one hider" else "Add players to begin",fontSize=12.sp,color=Muted)
-                            CompactChoice("Hider",listOf("Take turns")+players.map{it.name},(players.indexOfFirst{it.id==fixed}+1).coerceAtLeast(0)){fixed=players.getOrNull(it-1)?.id;store.saveSetup(turns,fixed)}
+                            val rounds=if(fixed==null)participants.size*turns else (participants.size-1).coerceAtLeast(0)*turns
+                            val detail=when{manual->"choose each round";fixed!=null->"one hider";turns==1->"1 hiding turn each";else->"$turns hiding turns each"}
+                            Text(if(participants.size>=2)"$rounds rounds • $detail" else "Select at least two players",fontSize=12.sp,color=Muted)
+                            CompactChoice("Hider",hiderModes,if(manual)1 else if(fixed!=null)2 else 0){mode->
+                                if(mode==2){go("fixedHider")}else{manual=mode==1;fixed=null;store.saveSetup(turns,fixed,manual)}
+                            }
+                            if(fixed!=null)SettingLink("Hiding every round",players.firstOrNull{it.id==fixed}?.name.orEmpty()){go("fixedHider")}
                         }}
-                        Primary("Start game",enabled=players.size>=2,onClick={startMatch()})
+                        Primary("Start game",enabled=participants.size>=2,onClick={startMatch()})
                         TextButton(onClick={go("history")},modifier=Modifier.fillMaxWidth()){Text("Game history")}
+                    }
+                    "participation"->{
+                        Header("Who's playing?","Done",{go("home")})
+                        Text("Tap to include or sit out this game.",color=Muted,fontSize=13.sp)
+                        PlayerGrid(players,Modifier.weight(1f),selectedIds=participants.map{it.id}.toSet(),onTap={p->
+                            if(p.id!=fixed){excluded=if(p.id in excluded)excluded-p.id else excluded+p.id;store.saveExcluded(excluded)}
+                        })
+                        if(fixed!=null)Text("The dedicated hider is included automatically.",color=Muted,fontSize=12.sp)
+                        Primary("Done"){go("home")}
+                    }
+                    "fixedHider"->{
+                        Header("Who's hiding?","Cancel",{go("home")})
+                        Text("This person hides every round and does not score.",color=Muted,fontSize=13.sp)
+                        PlayerGrid(players,Modifier.weight(1f),onTap={p->fixed=p.id;manual=false;store.saveSetup(turns,fixed,manual);go("home")})
                     }
                     "players"->{
                         Header("Players","Done",{go("home")})
@@ -205,16 +228,29 @@ class MainActivity:ComponentActivity(){
                             SettingLink("Clue sound",if(config.tone==Tone.LOCATOR)"Locator pulse" else toneName(config.tone)){go("sound")}
                             HorizontalDivider(color=Color.White.copy(alpha=.08f))
                             CompactChoice("Screen",listOf("Allow screen off","Normal brightness","Stealth (awake)"),config.screen.ordinal){update(config.copy(screen=ScreenMode.entries[it]))}
+                            PresetChoice("Stealth brightness",config.stealthBrightness,listOf(5,10,15,20,25,30),"%"){update(config.copy(stealthBrightness=it))}
+                            SettingLink("Preview stealth screen","Try it"){go("stealthPreview")}
                         }}
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick={confirm="reset"},modifier=Modifier.fillMaxWidth()){Text("Restore defaults")}
+                    }
+                    "stealthPreview"->{
+                        Text("Stealth preview",color=StealthText,fontSize=22.sp,fontWeight=FontWeight.Bold)
+                        Text("Adjust brightness to read faces in a dark room.",color=StealthSecondary,fontSize=13.sp)
+                        PlayerGrid(players.take(6).ifEmpty{listOf(Player(name="Example",avatar=0))},Modifier.weight(1f),dim=true)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Text("${config.stealthBrightness}%",color=StealthText)
+                            Slider(config.stealthBrightness.toFloat(),{update(config.copy(stealthBrightness=it.roundToInt()))},modifier=Modifier.weight(1f),valueRange=5f..30f,steps=4,
+                                colors=SliderDefaults.colors(thumbColor=StealthText,activeTrackColor=StealthSecondary,inactiveTrackColor=StealthOutline))
+                        }
+                        OutlinedButton(onClick={go("settings")},modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.outlinedButtonColors(contentColor=StealthText),border=BorderStroke(1.dp,StealthOutline)){Text("Done")}
                     }
                     "timing"->{
                         Header("Clue timing","Done",{go("settings")})
                         Surface(shape=Shape,color=Panel){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                             PresetGrid("Clue interval",config.interval,listOf(10,15,20,30,45,60,90,120),"s"){update(config.copy(interval=it))}
                             HorizontalDivider(color=Color.White.copy(alpha=.08f))
-                            PresetGrid("Time to hide",config.delay,listOf(0,10,15,20,30,45,60,120),"s"){update(config.copy(delay=it))}
+                            PresetGrid("Start countdown",config.delay,listOf(0,10,15,20,30,45,60,120),"s"){update(config.copy(delay=it))}
                             CompactChoice("Clues",listOf("Stay steady","Get closer together","Get farther apart"),config.cadence.ordinal){update(config.copy(cadence=Cadence.entries[it]))}
                             Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text("Surprise timing",Modifier.weight(1f));Switch(config.jitter,{update(config.copy(jitter=it))})}
                         }}
@@ -277,6 +313,12 @@ class MainActivity:ComponentActivity(){
                             Leaderboard(m.standings(),Modifier.weight(1.5f))
                             Primary("Next round"){val next=m.next();store.save(next);match=next;notice=null}
                             TextButton(onClick={confirm="end"},modifier=Modifier.fillMaxWidth()){Text("End game")}
+                        }else if(m.needsHider){
+                            Header("Round ${m.number} of ${m.total}","End",{confirm="end"})
+                            RoundProgress(m.results.size,m.total)
+                            Text("Who's hiding?",color=Color.White,fontSize=28.sp,fontWeight=FontWeight.ExtraBold,modifier=Modifier.align(Alignment.CenterHorizontally))
+                            Text("Tap the hider's face.",color=Muted,modifier=Modifier.align(Alignment.CenterHorizontally))
+                            PlayerGrid(m.players,Modifier.weight(1f),onTap={p->m.chooseHider(p.id)?.let{chosen->store.save(chosen);match=chosen;notice=null}})
                         }else if(state.running&&state.roundToken==m.token){
                             Row(Modifier.fillMaxWidth().heightIn(min=42.dp),verticalAlignment=Alignment.CenterVertically){
                                 Text("Round ${m.number} of ${m.total}",fontWeight=FontWeight.Bold,color=if(dim)StealthSecondary else Color.White,modifier=Modifier.weight(1f))
@@ -294,10 +336,10 @@ class MainActivity:ComponentActivity(){
                             if(state.hiding){
                                 Column(Modifier.weight(1f).fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                                     Avatar(m.hider,if(dim)48.dp else 90.dp,dim)
-                                    Text(if(state.paused)"Paused" else "Hide it, ${m.hider.name}!",fontSize=if(dim)20.sp else 27.sp,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center,color=if(dim)StealthText else Color.White)
+                                    Text(if(state.paused)"Paused" else "Get ready!",fontSize=if(dim)20.sp else 27.sp,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center,color=if(dim)StealthText else Color.White)
                                     val ms=if(state.paused)state.remaining else (state.next-now).coerceAtLeast(0)
                                     Text(((ms+999)/1000).toString(),fontSize=if(dim)44.sp else 72.sp,fontWeight=FontWeight.ExtraBold,color=if(dim)StealthText else Mint)
-                                    if(!dim)Text("Searchers, close your eyes!",color=Muted)
+                                    if(!dim)Text("The hunt is about to begin.",color=Muted)
                                 }
                             }else{
                                 Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
@@ -319,12 +361,12 @@ class MainActivity:ComponentActivity(){
                                 Text("${m.hider.name} hides!",fontSize=30.sp,fontWeight=FontWeight.ExtraBold,color=Gold,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
                                 Text("Everyone else searches.",color=Muted)
                             }
-                            Text("Searchers",fontSize=16.sp,fontWeight=FontWeight.Bold)
+                            Text("Searchers",fontSize=16.sp,fontWeight=FontWeight.Bold,color=Color.White)
                             PlayerGrid(m.finders,Modifier.weight(1f),compact=true)
                             notice?.let{Text(it,color=Gold,fontSize=13.sp)}
                             val audio=getSystemService(AUDIO_SERVICE) as AudioManager
                             if(config.volume==0||audio.getStreamVolume(AudioManager.STREAM_MUSIC)==0)Text("Check media volume before hiding.",color=Gold,fontSize=13.sp)
-                            Primary("Start hiding",enabled=config.volume>0){notice=null;act(GameService.START)}
+                            Primary("I\u0027m Done Hiding!",enabled=config.volume>0){notice=null;act(GameService.START)}
                             TextButton(onClick={confirm="skip"},modifier=Modifier.fillMaxWidth()){Text("Skip round")}
                         }
                     }
@@ -371,7 +413,7 @@ class MainActivity:ComponentActivity(){
 }
 @Composable private fun Header(title:String,action:String,onAction:()->Unit){
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-        Text(title,fontSize=24.sp,fontWeight=FontWeight.ExtraBold,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+        Text(title,color=Color.White,fontSize=24.sp,fontWeight=FontWeight.ExtraBold,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
         if(action.isNotEmpty())TextButton(onClick=onAction){Text(action)}
     }
 }
@@ -434,26 +476,28 @@ class MainActivity:ComponentActivity(){
     val base=Modifier.size(diameter).clip(CircleShape)
     val frame=if(dim)base.background(Color.Black).border(1.dp,StealthOutline,CircleShape) else base.background(Palette[Math.floorMod(p.avatar,Palette.size)])
     Box(frame,contentAlignment=Alignment.Center){
-        if(photo!=null)Image(photo.asImageBitmap(),contentDescription=null,modifier=Modifier.fillMaxSize().alpha(if(dim).36f else 1f),contentScale=ContentScale.Crop,
-            colorFilter=if(dim)ColorFilter.colorMatrix(ColorMatrix().apply{setToSaturation(0f)}) else null)
-        else Text(Animals[Math.floorMod(p.avatar,Animals.size)],fontSize=(diameter.value*.53f).sp,modifier=Modifier.alpha(if(dim).35f else 1f))
+        if(photo!=null)Image(photo.asImageBitmap(),contentDescription=null,modifier=Modifier.fillMaxSize().alpha(if(dim).85f else 1f),contentScale=ContentScale.Crop)
+        else Text(Animals[Math.floorMod(p.avatar,Animals.size)],fontSize=(diameter.value*.53f).sp,modifier=Modifier.alpha(if(dim).85f else 1f))
     }
 }
-@Composable private fun PlayerGrid(players:List<Player>,modifier:Modifier=Modifier,compact:Boolean=false,dim:Boolean=false,enabled:Boolean=true,onTap:((Player)->Unit)?=null){
+@Composable private fun PlayerGrid(players:List<Player>,modifier:Modifier=Modifier,compact:Boolean=false,dim:Boolean=false,enabled:Boolean=true,selectedIds:Set<String>?=null,onTap:((Player)->Unit)?=null){
     BoxWithConstraints(modifier.fillMaxWidth()){
         val cols=when{players.size<=1->1;players.size<=4->2;players.size<=9->3;else->4}
         val rows=((players.size+cols-1)/cols).coerceAtLeast(1)
-        val diameter=min(if(dim)58f else if(compact)54f else 88f,min((maxWidth.value/cols-18f),(maxHeight.value/rows-33f))).coerceAtLeast(28f).dp
+        val diameter=min(if(dim)66f else if(compact)54f else 88f,min((maxWidth.value/cols-18f),(maxHeight.value/rows-33f))).coerceAtLeast(28f).dp
         Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(6.dp)){
             players.chunked(cols).forEach{group->
                 Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     group.forEach{p->
+                        val selected=selectedIds==null||p.id in selectedIds
                         val tile=Modifier.weight(1f).fillMaxHeight().clip(Shape).background(if(dim)Color.Black else Panel)
+                            .then(if(selectedIds!=null&&selected)Modifier.border(1.dp,Mint,Shape) else Modifier)
                         val interaction=remember{MutableInteractionSource()}
                         val target=if(onTap==null)tile else if(dim)tile.clickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button){onTap(p)} else tile.clickable(enabled=enabled,role=Role.Button){onTap(p)}
                         Column(target,horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                            Avatar(p,diameter,dim)
-                            Text(p.name,color=if(dim)StealthText else Color.White,fontSize=if(compact||players.size>6)12.sp else 16.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(horizontal=4.dp,vertical=2.dp))
+                            Box(Modifier.alpha(if(selected)1f else .38f)){Avatar(p,diameter,dim)}
+                            Text(p.name,color=if(dim)StealthText else if(selected)Color.White else Muted,fontSize=if(compact||players.size>6)12.sp else 16.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(horizontal=4.dp,vertical=2.dp))
+                            if(selectedIds!=null)Text(if(selected)"Playing" else "Sitting out",color=if(selected)Mint else Muted,fontSize=11.sp)
                         }
                     }
                     repeat(cols-group.size){Spacer(Modifier.weight(1f))}
@@ -475,7 +519,7 @@ class MainActivity:ComponentActivity(){
                 group.forEachIndexed{col,x->
                     Row(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Panel).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
                         Text((row*columns+col+1).toString(),color=Muted,fontSize=12.sp);Avatar(x.player,avatar)
-                        Column(Modifier.weight(1f)){Text(x.player.name,fontSize=13.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis);x.best?.let{if(avatar>=28.dp)Text(clock(it),fontSize=10.sp,color=Muted,maxLines=1)}}
+                        Column(Modifier.weight(1f)){Text(x.player.name,color=Color.White,fontSize=13.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis);x.best?.let{if(avatar>=28.dp)Text(clock(it),fontSize=10.sp,color=Muted,maxLines=1)}}
                         Text("${x.finds}",color=Mint,fontSize=17.sp,fontWeight=FontWeight.Bold)
                     }
                 }
