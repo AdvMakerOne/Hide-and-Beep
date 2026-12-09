@@ -2,7 +2,8 @@
 setlocal
 cd /d "%~dp0"
 if not exist H:\ (echo H: drive not available.& exit /b 1)
-where java >nul 2>nul || (echo Install JDK 17 or configure Java PATH.& exit /b 1)
+if not defined JAVA_HOME (where java >nul 2>nul || (echo Install JDK 17 or configure JAVA_HOME or PATH.& exit /b 1))
+if not defined ANDROID_HOME if not defined ANDROID_SDK_ROOT if not exist local.properties if exist "%LOCALAPPDATA%\Android\Sdk\platforms\android-37\android.jar" set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
 if not defined ANDROID_HOME if not defined ANDROID_SDK_ROOT if not exist local.properties (echo Set ANDROID_HOME or create local.properties with Android SDK path.& exit /b 1)
 set "GVER=9.6.0"
 set "GCACHE=%LOCALAPPDATA%\HideAndBeep\gradle"

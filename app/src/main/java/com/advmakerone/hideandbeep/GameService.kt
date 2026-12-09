@@ -78,5 +78,5 @@ fun playTone(c:Config):AudioTrack{
         .setAudioFormat(AudioFormat.Builder().setSampleRate(Synthesis.RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
         .setBufferSizeInBytes(data.size*2).setTransferMode(AudioTrack.MODE_STATIC).build()
-    try {check(a.write(data,0,data.size)==data.size);a.play();return a}catch(e:Exception){a.release();throw e}
+    try {check(a.write(data,0,data.size)==data.size);a.play();check(a.playState==AudioTrack.PLAYSTATE_PLAYING);return a}catch(e:Exception){a.release();throw e}
 }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -39,15 +40,16 @@ class MainActivity:ComponentActivity(){
                 var c by remember{mutableStateOf(prefs.load())}
                 val s by GameService.state.collectAsState()
                 var roster by remember{mutableStateOf(Roster(this).load())}
-                var player by remember{mutableStateOf(roster.firstOrNull() ?: "Player")}
+                var player by rememberSaveable{mutableStateOf(roster.firstOrNull() ?: "Player")}
                 var rosterOpen by remember{mutableStateOf(false)}
                 var newName by remember{mutableStateOf("")}
                 var previewError by remember{mutableStateOf(false)}
                 var scores by remember{mutableStateOf(Scores(this).load())}
                 var board by remember{mutableStateOf(false)}
+                var confirmEnd by remember{mutableStateOf(false)}
                 var confirmClear by remember{mutableStateOf(false)}
                 var lab by remember{mutableStateOf(false)}
-                var dark by remember{mutableStateOf(false)}
+                var dark by rememberSaveable{mutableStateOf(false)}
                 var now by remember{mutableLongStateOf(SystemClock.elapsedRealtime())}
                 var preview by remember{mutableStateOf<AudioTrack?>(null)}
                 fun update(v:Config){c=v.checked();prefs.save(c)}
@@ -59,7 +61,7 @@ class MainActivity:ComponentActivity(){
                 SideEffect{
                     if(s.running&&c.screen!=ScreenMode.SLEEP)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    val p=window.attributes;p.screenBrightness=if(dark)0.01f else -1f;window.attributes=p
+                    val p=window.attributes;p.screenBrightness=if(dark)0.03f else -1f;window.attributes=p
                 }
                 LaunchedEffect(s.running){while(s.running){now=SystemClock.elapsedRealtime();delay(100)}}
                 BackHandler(lab||dark||board){lab=false;dark=false;board=false}
@@ -70,7 +72,7 @@ class MainActivity:ComponentActivity(){
                         Text(if(s.hiding)formatTime((if(s.paused)s.remaining else s.next-now).coerceAtLeast(0)) else formatTime(elapsed.coerceAtLeast(0)),color=Color(0xFF829E94),fontSize=44.sp)
                         Spacer(Modifier.height(32.dp))
                         OutlinedButton(onClick={GameService.action(this@MainActivity,GameService.FOUND)},enabled=!s.hiding&&!s.paused,modifier=Modifier.size(180.dp),shape=RoundedCornerShape(90.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=Color(0xFF83B5A4))){Text("FOUND IT!",fontSize=22.sp)}
-                        TextButton(onClick={dark=false}){Text("Game controls",color=Color(0xFF657C74))}
+                        TextButton(onClick={dark=false}){Text("Game controls",color=Color(0xFF829E94))}
                     }}
                     else Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal=22.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
@@ -79,7 +81,7 @@ class MainActivity:ComponentActivity(){
                         }
                         if(board){
                             if(scores.isEmpty())Text("No completed hunts yet.")
-                            scores.groupBy{it.player}.entries.sortedBy{it.value.minOf{r->r.millis}}.forEachIndexed{i,e->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text("${i+1}. ${e.key}",fontWeight=FontWeight.Bold);Text("Best: ${formatTime(e.value.minOf{it.millis})} · Hunts: ${e.value.size}");Text("Total: ${formatTime(e.value.sumOf{it.millis})}")}}}
+                            scores.groupBy{it.player}.entries.sortedBy{it.value.minOf{r->r.millis}}.forEachIndexed{i,e->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text("${i+1}. ${e.key}",fontWeight=FontWeight.Bold);Text("Best: ${formatTime(e.value.minOf{it.millis})} · Hunts: ${e.value.size}");Text("Total: ${formatTime(e.value.sumOf{it.millis})}");Text("Average: ${formatTime(e.value.sumOf{it.millis}/e.value.size)}")}}}
                             TextButton(onClick={confirmClear=true}){Text("Clear scores")}
                             if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},title={Text("Clear scores?")},text={Text("This removes all saved hunt times.")},confirmButton={TextButton(onClick={Scores(this@MainActivity).clear();scores=emptyList();confirmClear=false}){Text("Clear")}},dismissButton={TextButton(onClick={confirmClear=false}){Text("Cancel")}})
                         }else if(lab){
@@ -127,7 +129,7 @@ class MainActivity:ComponentActivity(){
                                 Card(colors=CardDefaults.cardColors(containerColor=Panel)){Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                                     Range("Time between clues",c.interval,5,300,5,"sec"){update(c.copy(interval=it))}
                                     Range("Hiding delay",c.delay,0,300,5,"sec"){update(c.copy(delay=it))}
-                                    Choice("Screen",listOf("Allow sleep","Keep awake","Dark"),c.screen.ordinal){update(c.copy(screen=ScreenMode.entries[it]))}
+                                    Choice("Screen",listOf("Allow screen off","Awake","Dim & awake"),c.screen.ordinal){update(c.copy(screen=ScreenMode.entries[it]))}
                                 }}
                                 if(previewError)Text("Unable to preview sound. Check audio output.",color=Color(0xFFFFBA85))
                                 if(c.volume==0)Text("Sound volume is zero.",color=Color(0xFFFFBA85))
@@ -147,7 +149,8 @@ class MainActivity:ComponentActivity(){
                                     OutlinedButton(onClick={GameService.action(this@MainActivity,GameService.NOW)},enabled=!s.paused&&!s.hiding,modifier=Modifier.weight(1f)){Text("Beep now")}
                                 }
                                 if(c.screen!=ScreenMode.SLEEP)TextButton(onClick={dark=true},modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Dark screen")}
-                                Button(onClick={GameService.action(this@MainActivity,GameService.STOP)},modifier=Modifier.fillMaxWidth().height(60.dp)){Text("End game")}
+                                Button(onClick={confirmEnd=true},modifier=Modifier.fillMaxWidth().height(60.dp)){Text("End game")}
+                                if(confirmEnd)AlertDialog(onDismissRequest={confirmEnd=false},title={Text("End this hunt?")},text={Text("This hunt will not be scored.")},confirmButton={TextButton(onClick={confirmEnd=false;GameService.action(this@MainActivity,GameService.STOP)}){Text("End hunt")}},dismissButton={TextButton(onClick={confirmEnd=false}){Text("Keep playing")}})
                             }
                         }
                     }
