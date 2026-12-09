@@ -8,7 +8,7 @@ enum class Cadence { CONSTANT, INCREASING, DECREASING }
 enum class Tone { SINE, CHIRP, PULSE, NOISE, LOCATOR }
 enum class ScreenMode { SLEEP, AWAKE, DARK }
 data class Config(val interval:Int=20,val delay:Int=15,val hz:Int=1700,val count:Int=3,val duration:Int=350,val gap:Int=200,
-    val volume:Int=40,val tone:Tone=Tone.LOCATOR,val screen:ScreenMode=ScreenMode.DARK,val jitter:Boolean=true,
+    val volume:Int=80,val tone:Tone=Tone.LOCATOR,val screen:ScreenMode=ScreenMode.DARK,val jitter:Boolean=true,
     val cadence:Cadence=Cadence.INCREASING,val difficulty:Int=0){
     fun checked()=copy(interval=interval.coerceIn(5,300),delay=delay.coerceIn(0,300),hz=hz.coerceIn(200,8000),
         count=count.coerceIn(1,10),duration=duration.coerceIn(100,3000),gap=gap.coerceIn(100,2000),volume=volume.coerceIn(0,100),difficulty=difficulty.coerceIn(0,100))
@@ -21,7 +21,7 @@ class Settings(context:Context){
         val old=!p.getBoolean("v2",false)
         val c=Config(p.getInt("interval",20),p.getInt("delay",15),p.getInt("hz",1700),
             if(old)3 else p.getInt("count",3),if(old)350 else p.getInt("duration",350),if(old)200 else p.getInt("gap",200),
-            p.getInt("volume",40),if(old)Tone.LOCATOR else runCatching{Tone.valueOf(p.getString("tone","LOCATOR")!!)}.getOrDefault(Tone.LOCATOR),
+            if(old)max(80,p.getInt("volume",80)) else p.getInt("volume",80),if(old)Tone.LOCATOR else runCatching{Tone.valueOf(p.getString("tone","LOCATOR")!!)}.getOrDefault(Tone.LOCATOR),
             if(old)ScreenMode.DARK else runCatching{ScreenMode.valueOf(p.getString("screen","DARK")!!)}.getOrDefault(ScreenMode.DARK),
             if(old)true else p.getBoolean("jitter",true),runCatching{Cadence.valueOf(p.getString("cadence","INCREASING")!!)}.getOrDefault(Cadence.INCREASING),p.getInt("difficulty",0)).checked()
         if(old)save(c)
@@ -69,9 +69,16 @@ object Synthesis{
                 rawPulse[i]=wave*env
             }
             val rms=sqrt(rawPulse.sumOf{it*it}/n).coerceAtLeast(0.0001)
-            val peak=rawPulse.maxOf{abs(it)}.coerceAtLeast(0.0001)
-            val gain=min(0.30/rms,0.85/peak)*c.volume/100.0
-            for(i in 0 until n)out[b*(n+gap)+i]=(rawPulse[i]*gain*Short.MAX_VALUE).toInt().toShort()
+            // Aim for consistent audible pulse RMS while soft-limiting peaks. The system media
+            // stream remains under the user's control. App volume 100% never clips PCM.
+            val gain=0.48/rms
+            val level=c.volume/100.0
+            for(i in 0 until n){
+                val x=rawPulse[i]*gain
+                val magnitude=abs(x)
+                val limited=if(magnitude<=0.70)magnitude else 0.70+0.24*tanh((magnitude-0.70)/0.24)
+                out[b*(n+gap)+i]=(sign(x)*limited*level*Short.MAX_VALUE).roundToInt().toShort()
+            }
         }
         return out
     }

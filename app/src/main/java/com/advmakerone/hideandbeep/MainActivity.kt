@@ -207,13 +207,14 @@ class MainActivity:ComponentActivity(){
                                 Slider(config.difficulty.toFloat(),{stopPreview();update(config.copy(difficulty=it.roundToInt()))},valueRange=0f..100f)
                                 Text("Hard to locate",fontSize=14.sp,color=Muted,modifier=Modifier.align(Alignment.End))
                             }
-                            Stepper("Volume",config.volume,0,100,5,"%"){stopPreview();update(config.copy(volume=it))}
+                            Stepper("Clue volume",config.volume,0,100,5,"%"){stopPreview();update(config.copy(volume=it))}
+                            Text("Use phone volume buttons to adjust media volume.",fontSize=12.sp,color=Muted)
                         }}
                         if(previewError)Text("Sound could not play. Check audio output.",color=Gold)
                         Primary(if(preview==null)"Test sound" else "Stop sound",enabled=config.volume>0){testSound()}
                         TextButton(onClick={go("advanced")},modifier=Modifier.fillMaxWidth()){Text("Advanced sound tuning")}
                         Spacer(Modifier.weight(1f))
-                        Text("Keep clues at a comfortable volume.",fontSize=12.sp,color=Muted)
+                        Text("Test at a comfortable distance before hiding.",fontSize=12.sp,color=Muted)
                     }
                     "advanced"->{
                         Header("Sound Lab","Done",{go("sound")})

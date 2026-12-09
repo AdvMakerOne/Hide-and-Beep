@@ -3,3 +3,5 @@
 Offline Android family scavenger hunt. Add 2–12 players, select game length and start. Each player hides in rotation (or choose a dedicated hider); the other players tap their own avatar when they find the device. One point per find; fastest find breaks a tie. Players can choose presets or crop a camera/gallery image. Local-only photos and scores; no network. Settings and advanced sound tuning are separate from play.
 
 Windows build: `Build_APK.bat`, verified toolchain retained from previous version; output `H:\My Drive\Android Builds\Hide-and-Beep\HideAndBeep.apk`. V2 source not yet compiled or device-qualified. See docs/CURRENT_HANDOFF.md.
+
+Locator pulse is the default (700–6000 Hz filtered noise, 3 short pulses); app volume defaults to 80% with RMS leveling and soft peak limiting. Phone media volume is independent and remains user controlled.
