@@ -264,19 +264,21 @@ class MainActivity:ComponentActivity(){
                     "timing"->{
                         Header("Clue timing","Done",{go("settings")})
                         Surface(shape=Shape,color=Panel){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                            PresetGrid("Starting interval",config.interval,listOf(10,15,20,30,45,60,90,120),"s"){update(config.copy(interval=it))}
+                            PresetGrid("Starting interval",config.interval,listOf(10,15,20,30,45,60,90,120,180,300),"s"){update(config.copy(interval=it))}
                             HorizontalDivider(color=Color.White.copy(alpha=.08f))
                             PresetGrid("Start countdown",config.delay,listOf(0,10,15,20,30,45,60,120),"s"){update(config.copy(delay=it))}
                             HorizontalDivider(color=Color.White.copy(alpha=.08f))
-                            Row(Modifier.fillMaxWidth().heightIn(min=38.dp),verticalAlignment=Alignment.CenterVertically){
-                                Text("Reduction per clue",Modifier.weight(1f),fontSize=14.sp)
-                                Text("10% · ${ClueTiming.reductionMs(config)/1000.0}s",color=Mint,fontWeight=FontWeight.Bold,fontSize=13.sp)
+                            CompactChoice("Beeps over time",listOf("Get faster","Stay the same","Get slower"),config.cadence.ordinal){
+                                update(config.copy(cadence=Cadence.entries[it]))
                             }
-                            Row(Modifier.fillMaxWidth().heightIn(min=34.dp),verticalAlignment=Alignment.CenterVertically){
-                                Text("Minimum interval",Modifier.weight(1f),fontSize=14.sp)
-                                Text("10s",color=Mint,fontSize=13.sp)
+                            if(config.cadence!=Cadence.STEADY){
+                                CompactChoice("Change intensity",listOf("Gentle","Normal","Strong"),config.cadenceStrength.ordinal){
+                                    update(config.copy(cadenceStrength=CadenceStrength.entries[it]))
+                                }
                             }
-                            Text("Clues get closer together by the same amount each time.",color=Muted,fontSize=12.sp)
+                            Text("Cadence changes gradually as the hunt continues, scaled to the starting interval.",color=Muted,fontSize=12.sp)
+                            Text("Starts at ${config.interval}s; about ${ClueTiming.nextMs(config,config.interval*8000L)/1000}s at full progression.",color=Mint,fontSize=13.sp)
+                            if(config.cadence==Cadence.FASTER)Text("Minimum interval: 10s",color=Muted,fontSize=12.sp)
                             if(config.burstMs()+100L>ClueTiming.MIN_INTERVAL_MS)Text("Long clue patterns may extend the minimum interval.",color=Gold,fontSize=12.sp)
                         }}
                         Spacer(Modifier.weight(1f))
