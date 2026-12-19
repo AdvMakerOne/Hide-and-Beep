@@ -69,7 +69,7 @@ class GameService:Service(){
         player=try{playPcm(pcm)}catch(e:Exception){stopGame("Unable to play clue. Check audio output.");return}
         handler.postDelayed(release,config.burstMs()+100L)
         state.value=s.copy(clues=s.clues+1,hiding=false,started=if(s.hiding)now else s.started)
-        schedule(ClueTiming.nextMs(config,s.clues))
+        schedule(ClueTiming.nextMs(config,if(s.hiding)0L else s.elapsed(now)))
     }
     private fun releaseAudio(){handler.removeCallbacks(release);player?.let{runCatching{it.stop()};it.release()};player=null}
     private fun stopGame(error:String?=null){cleanup();state.value=GameState(error=error);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
