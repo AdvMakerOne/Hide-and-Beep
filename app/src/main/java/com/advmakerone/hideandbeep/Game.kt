@@ -5,9 +5,12 @@ import kotlin.math.*
 import kotlin.random.Random
 
 enum class Tone { SINE, CHIRP, PULSE, NOISE, LOCATOR }
+enum class Cadence { FASTER, STEADY, SLOWER }
+enum class CadenceStrength { GENTLE, NORMAL, STRONG }
 data class Config(val interval:Int=20,val delay:Int=15,val hz:Int=1700,val count:Int=3,val duration:Int=350,val gap:Int=200,
-    val volume:Int=80,val tone:Tone=Tone.LOCATOR,val difficulty:Int=0,val stealthBrightness:Int=10){
-    fun checked()=copy(interval=interval.coerceIn(10,120),delay=delay.coerceIn(0,120),hz=hz.coerceIn(500,6000),
+    val volume:Int=80,val tone:Tone=Tone.LOCATOR,val difficulty:Int=0,val stealthBrightness:Int=10,
+    val cadence:Cadence=Cadence.FASTER,val cadenceStrength:CadenceStrength=CadenceStrength.NORMAL){
+    fun checked()=copy(interval=interval.coerceIn(10,300),delay=delay.coerceIn(0,120),hz=hz.coerceIn(500,6000),
         count=count.coerceIn(1,5),duration=duration.coerceIn(100,2000),gap=gap.coerceIn(100,1000),volume=volume.coerceIn(0,100),difficulty=difficulty.coerceIn(0,100),stealthBrightness=stealthBrightness.coerceIn(5,30))
     fun burstMs()=count*duration+(count-1)*gap
     fun periodMs()=max(interval*1000L,burstMs()+100L)
@@ -19,13 +22,15 @@ class Settings(context:Context){
         val c=Config(p.getInt("interval",20),p.getInt("delay",15),p.getInt("hz",1700),
             if(old)3 else p.getInt("count",3),if(old)350 else p.getInt("duration",350),if(old)200 else p.getInt("gap",200),
             p.getInt("volume",80),if(old)Tone.LOCATOR else runCatching{Tone.valueOf(p.getString("tone","LOCATOR")!!)}.getOrDefault(Tone.LOCATOR),
-            p.getInt("difficulty",0),p.getInt("stealthBrightness",10)).checked()
+            p.getInt("difficulty",0),p.getInt("stealthBrightness",10),
+            runCatching{Cadence.valueOf(p.getString("cadenceMode","FASTER")!!)}.getOrDefault(Cadence.FASTER),
+            runCatching{CadenceStrength.valueOf(p.getString("cadenceStrength","NORMAL")!!)}.getOrDefault(CadenceStrength.NORMAL)).checked()
         if(old)save(c)
         return c
     }
     fun save(c:Config){p.edit().putBoolean("v2",true).putInt("interval",c.interval).putInt("delay",c.delay).putInt("hz",c.hz)
         .putInt("count",c.count).putInt("duration",c.duration).putInt("gap",c.gap).putInt("volume",c.volume)
-        .putString("tone",c.tone.name).remove("screen").remove("jitter").remove("cadence").putInt("difficulty",c.difficulty).putInt("stealthBrightness",c.stealthBrightness).apply()}
+        .putString("tone",c.tone.name).remove("screen").remove("jitter").remove("cadence").putString("cadenceMode",c.cadence.name).putString("cadenceStrength",c.cadenceStrength.name).putInt("difficulty",c.difficulty).putInt("stealthBrightness",c.stealthBrightness).apply()}
 }
 object Synthesis{
     const val RATE=44100
@@ -79,17 +84,30 @@ object Synthesis{
     }
 }
 object ClueTiming{
-    const val REDUCTION_PERCENT=10
     const val MIN_INTERVAL_MS=10_000L
-    fun reductionMs(raw:Config)=raw.checked().interval*1000L*REDUCTION_PERCENT/100
-    fun nextMs(raw:Config,completedIntervals:Int):Long{
+    private const val PROGRESSION_INTERVALS=8.0
+    fun nextMs(raw:Config,elapsedMs:Long):Long{
         val c=raw.checked()
         val start=c.interval*1000L
-        // Initial clue marks hunt start. First interval is the selected starting value.
-        val nominal=(start-reductionMs(c)*completedIntervals.coerceIn(0,10)).coerceAtLeast(MIN_INTERVAL_MS)
+        val strength=when(c.cadenceStrength){
+            CadenceStrength.GENTLE->0.40
+            CadenceStrength.NORMAL->0.65
+            CadenceStrength.STRONG->0.85
+        }
+        // Scale progression against the selected starting interval, not the number of clues.
+        // After eight starting intervals the target is reached; stopping or pausing the
+        // hunt does not artificially advance the cadence.
+        val progress=(elapsedMs.coerceAtLeast(0).toDouble()/(start*PROGRESSION_INTERVALS)).coerceIn(0.0,1.0)
+        val factor=when(c.cadence){
+            Cadence.FASTER->1.0-strength*progress
+            Cadence.STEADY->1.0
+            Cadence.SLOWER->1.0+strength*progress
+        }
+        val nominal=(start*factor).toLong().coerceAtLeast(MIN_INTERVAL_MS)
         return max(c.burstMs()+100L,nominal)
     }
 }
+
 class Roster(context:Context){
     private val p=context.getSharedPreferences("players",Context.MODE_PRIVATE)
     fun load():List<String> = runCatching{val a=org.json.JSONArray(p.getString("names","[]")!!);(0 until a.length()).map{a.getString(it)}}.getOrDefault(emptyList())
